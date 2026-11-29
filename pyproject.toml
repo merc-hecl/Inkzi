@@ -1,0 +1,26 @@
+[project]
+name = "inkzi"
+version = "0.1.0"
+description = "Research on online handwriting generation for Chinese, English, and mixed text"
+requires-python = ">=3.9"
+dependencies = ["torch>=2.4", "numpy", "matplotlib", "pyarrow"]
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128", marker = "sys_platform == 'win32' and platform_machine == 'AMD64'" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[[tool.uv.index]]
+name = "pypi-mirror"
+url = "https://mirrors.aliyun.com/pypi/simple"
+default = true
