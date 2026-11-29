@@ -17,3 +17,22 @@ Inkzi 是一个在线手写生成研究项目，目标是根据文本生成中�
 ```sh
 uv sync --locked
 ```
+
+## 数据处理
+
+数据处理分为原始格式转换、坐标归一化和缓存编码。下面的路径为调用示例，分别指向原始语料和各阶段的输出目录。`CODEC/stroke-bpe.json` 指向所选用的固定词表。
+
+```sh
+uv run python -m inkzi.datasets.convert pot INPUT/Pot1.0Train --out RAW/Pot1.0Train.parquet
+uv run python -m inkzi.datasets.convert wptt INPUT --out RAW/wptt.parquet
+uv run python -m inkzi.datasets.convert deepwriting INPUT/extended_dataset --out RAW/deepwriting.parquet
+uv run python -m inkzi.datasets.normalization fit RAW --out CODEC/normalization.json
+uv run python -m inkzi.datasets.normalization apply RAW --profile CODEC/normalization.json --out NORMALIZED
+uv run python -m inkzi.datasets.stroke_tokens encode NORMALIZED --vocab CODEC/stroke-bpe.json --out ENCODED
+```
+
+转换保留原始坐标、笔画顺序、样本与书写者 ID。归一化 `fit` 只在训练切分上估计尺度，`apply` 用固定配置处理全部切分，并保存每条记录的逆变换参数。
+
+中英文及真实混排共用同一份 Stroke BPE 词表。词表 JSON 固定网格、合并顺序和 token ID，编码缓存记录该文件的 SHA-256 指纹。转换产出 `.report.json`，汇总各切分的样本与书写者计数。
+
+如需进行词表对比实验，可用 `python -m inkzi.datasets.stroke_tokens train` 生成候选词表。默认每 em 48 格、最多 1,024 条合并规则，采样仅来自训练切分，并按语料来源和样本类型限制样本数与基础指令数。
