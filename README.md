@@ -38,3 +38,19 @@ uv run python -m inkzi.datasets.stroke_tokens encode NORMALIZED --vocab CODEC/st
 中英文及真实混排共用同一份 Stroke BPE 词表。词表 JSON 固定网格、合并顺序和 token ID，编码缓存记录该文件的 SHA-256 指纹。转换产出 `.report.json`，汇总各切分的样本与书写者计数。
 
 如需进行词表对比实验，可用 `python -m inkzi.datasets.stroke_tokens train` 生成候选词表。默认每 em 48 格、最多 1,024 条合并规则，采样仅来自训练切分，并按语料来源和样本类型限制样本数与基础指令数。
+
+## 手写模型训练
+
+整行训练直接读取编码后的 Parquet 和对应词表。
+
+```sh
+uv run python -m inkzi.train ENCODED/wptt.parquet ENCODED/deepwriting.parquet --vocab CODEC/stroke-bpe.json --out RUN
+```
+
+中文单字与英文单词联合训练先构建缓存，再用同一份词表训练和评估。
+
+```sh
+uv run python -m inkzi.datasets.unit_cache ENCODED/*.parquet --vocab CODEC/stroke-bpe.json --out UNIT_CACHE
+uv run python -m inkzi.train_units UNIT_CACHE --vocab CODEC/stroke-bpe.json --out RUN
+uv run python -m inkzi.evaluate_units UNIT_CACHE --checkpoint RUN/best.pt --vocab CODEC/stroke-bpe.json --out EVAL
+```
