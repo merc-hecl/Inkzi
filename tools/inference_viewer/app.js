@@ -284,7 +284,7 @@ function flatten(segments) {
     const prefix = [];
     if (index) prefix.push({ kind: "submission" });
     if (separator) prefix.push({ kind: "join" });
-    if (at.x || at.y) prefix.push({ kind: "move", x: at.x, y: at.y });
+    if (at.x || at.y || at.lineStart) prefix.push({ kind: "move", ...at });
     return prefix.concat(ink);
   });
 }
@@ -461,7 +461,7 @@ paperInput.addEventListener("keydown", (event) => {
     event.preventDefault();
     if (paperInput.value.trim()) write();
     else if (!request) {
-      offset = { x: 0, y: Math.min(160, offset.y + 1) };
+      offset = { x: 0, y: Math.min(160, offset.y + 1), lineStart: true };
       arrange(true);
       focusPaper();
     }
@@ -469,7 +469,7 @@ paperInput.addEventListener("keydown", (event) => {
     event.preventDefault();
     const dx = { ArrowLeft: -18, ArrowRight: 18 }[event.key] ?? 0;
     const dy = { ArrowUp: -1, ArrowDown: 1 }[event.key] ?? 0;
-    offset = { x: clamp(offset.x + dx, -scene.width, scene.width), y: clamp(offset.y + dy, -160, 160) };
+    offset = { ...offset, x: clamp(offset.x + dx, -scene.width, scene.width), y: clamp(offset.y + dy, -160, 160) };
     arrange(true);
     focusPaper();
   }

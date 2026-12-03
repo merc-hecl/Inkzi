@@ -116,10 +116,11 @@ export function layout(context, items, width, viewportHeight, offset) {
     previousInk = false;
   }
 
-  function move(dx, dy) {
-    left = clamp(left + dx, margin, Math.max(margin, right - em));
-    baseline = clamp(baseline + dy * ruleGap, firstRule, firstRule + 160 * ruleGap);
-    extraPause += dy ? motion.linePause : 0;
+  function move({ x, y, lineStart }) {
+    if (lineStart && previousInk) leaveSpace();
+    left = clamp((lineStart ? margin : left) + x, margin, Math.max(margin, right - em));
+    baseline = clamp(baseline + y * ruleGap, firstRule, firstRule + 160 * ruleGap);
+    extraPause += y ? motion.linePause : 0;
     previousInk = false;
   }
 
@@ -151,7 +152,7 @@ export function layout(context, items, width, viewportHeight, offset) {
         time = Math.max(time, draftEnd);
         continue;
       case "move":
-        move(item.x, item.y);
+        move(item);
         continue;
       case "break":
         nextLine();
@@ -218,7 +219,7 @@ export function layout(context, items, width, viewportHeight, offset) {
   }
 
   if (previousInk) leaveSpace();
-  if (offset.x || offset.y) move(offset.x, offset.y);
+  if (offset.x || offset.y || offset.lineStart) move(offset);
   const editor = { x: left, y: baseline, width: Math.max(1, right - left), fontSize: draftSize };
   const maxBaseline = Math.max(baseline, bounds[3]);
   return {
