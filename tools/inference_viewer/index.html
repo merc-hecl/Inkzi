@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <title>Inkzi · 笔迹预览</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main class="workspace" id="workspace" aria-label="Inkzi 笔迹预览">
+    <nav id="toolbar" class="toolbar paper-controls" aria-label="纸面工具">
+      <button type="button" id="clear" aria-label="清页" title="清页">
+        <span class="icon icon-clear" aria-hidden="true"></span><span class="tool-label">清页</span>
+      </button>
+      <button type="button" id="export-png" aria-label="导出 PNG" title="导出 PNG" disabled>
+        <span class="icon icon-download" aria-hidden="true"></span><span class="tool-label">导出 PNG</span>
+      </button>
+      <button type="button" id="settings-toggle" aria-label="设置" title="设置" aria-expanded="false" aria-controls="inspector">
+        <span class="icon icon-settings" aria-hidden="true"></span><span class="tool-label">设置</span>
+      </button>
+    </nav>
+    <section class="preview" aria-label="书写纸">
+      <div class="paper-window" id="paper-window">
+        <div id="paper" class="paper">
+          <canvas id="sheet" aria-hidden="true"></canvas>
+          <canvas id="ink" role="img" aria-label="手写轨迹"></canvas>
+          <div id="pen-pose" class="pen-pose" aria-hidden="true"><canvas id="pen"></canvas></div>
+          <div id="pending-draft" class="pending-draft" aria-hidden="true" hidden></div>
+          <div id="editor" class="editor">
+            <textarea id="paper-input" class="paper-input" rows="1" spellcheck="false" wrap="soft"
+                      aria-label="纸面输入" aria-keyshortcuts="Enter"></textarea>
+          </div>
+        </div>
+      </div>
+      <footer class="preview-bar">
+        <div class="playback paper-controls" role="group" aria-label="播放控制">
+          <button type="button" id="play" aria-label="播放" title="播放" disabled>
+            <span class="icon icon-play" aria-hidden="true"></span>
+          </button>
+          <button type="button" id="replay" aria-label="重播" title="重播" disabled>
+            <span class="icon icon-replay" aria-hidden="true"></span>
+          </button>
+          <div class="scrubber">
+            <input type="range" id="progress" min="0" max="1000" value="0" aria-label="笔迹播放进度" disabled>
+          </div>
+        </div>
+        <p id="paper-status" class="status" role="status"></p>
+      </footer>
+    </section>
+
+    <aside id="inspector" class="inspector" aria-labelledby="settings-title" hidden>
+      <div class="inspector-heading">
+        <h2 id="settings-title">设置</h2>
+        <div class="inspector-actions">
+          <button type="button" id="reset-settings">恢复默认</button>
+          <button type="button" id="close-settings" aria-label="关闭设置">×</button>
+        </div>
+      </div>
+      <div class="inspector-content">
+        <div id="settings" class="setting-groups">
+          <div data-before="model" id="writer-field" class="setting select" hidden>
+            <label for="writer">书写者</label>
+            <select id="writer" name="writer"><option value="">不指定</option></select>
+          </div>
+          <div data-after="model" class="group-actions">
+            <button type="button" id="random-writer" hidden>随机书写者</button>
+            <button type="button" id="rewrite" disabled>重写整页</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+</body>
+</html>

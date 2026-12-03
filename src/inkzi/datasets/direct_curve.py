@@ -1,0 +1,91 @@
+"""Geometry and grammar of the shared replayable trajectory dictionary."""
+import numpy as np
+
+
+class DirectCurve:
+    # At most three base-128 digits per signed axis (~10,900 em at 96 cells/em).
+    states = ["start", "move", "ink", "end", "y"]
+    states += [(axis, place, sign) for axis in (0, 1) for place in (1, 2) for sign in (-1, 1)]
+
+    def __init__(self, config):
+        self.grid = config["grid"]
+        self.curves = np.asarray(config["curves"])
+        self.moves = np.asarray(config["moves"], dtype=np.int64)
+        self.symbols = [(i,) for i in range(995)] + list(map(tuple, config["phrases"]))
+        self.pad = len(self.symbols)
+        self.eos, self.bos = self.pad + 1, self.pad + 2
+        self.next = np.full((len(self.states), self.pad + 3), -1, dtype=np.int64)
+        self.delta = np.zeros((*self.next.shape, 2), dtype=np.int64)
+        for s, state in enumerate(self.states):
+            self.next[s, self.pad] = self.next[s, self.bos] = s
+            if state == "end":
+                self.next[s, self.eos] = s
+            for token, phrase in enumerate(self.symbols):
+                current = state
+                for symbol in phrase:
+                    current, dx, dy = self.step(current, symbol)
+                    if current is None:
+                        break
+                    self.delta[s, token] += (dx, dy)
+                else:
+                    self.next[s, token] = self.states.index(current)
+
+    def step(self, state, t):
+        if t == 0 and state == "ink":
+            return "end", 0, 0
+        if t == 1 and state in ("start", "ink"):
+            return "move", 0, 0
+        if 259 <= t < 355 and state == "ink":
+            return "move", 0, 0
+        if 355 <= t < 995 and state in ("ink", "move"):
+            return "ink", *self.moves[t - 355]
+        if 3 <= t < 259 and (state in ("ink", "move", "y") or isinstance(state, tuple)):
+            axis, place, sign = state if isinstance(state, tuple) else (int(state == "y"), 0, 1)
+            digit = (t - 3) % 128
+            if place == 0:
+                sign = 1 if digit % 2 == 0 else -1
+                value = digit // 2 if sign == 1 else -(digit // 2) - 1
+            else:
+                value = sign * (digit << (7 * place - 1))
+            if t >= 131:
+                if place == 2:
+                    return None, 0, 0
+                following = axis, place + 1, sign
+            else:
+                following = "y" if axis == 0 else "ink"
+            return following, value if axis == 0 else 0, value if axis == 1 else 0
+        return None, 0, 0
+
+    def strokes(self, tokens):
+        paths = []
+        state = "start"
+        pos = np.zeros(2, dtype=np.int64)
+        origin = pos.copy()
+        shape = None
+        new_contact = False
+        for token in tokens:
+            if not 0 <= token < self.pad:
+                return [np.asarray(p) / self.grid for p in paths], False
+            for t in self.symbols[token]:
+                state, dx, dy = self.step(state, t)
+                if state is None:
+                    return [np.asarray(p) / self.grid for p in paths], False
+                pos += (dx, dy)
+                if t == 1:
+                    new_contact = True
+                elif 259 <= t < 355:
+                    shape = self.curves[t - 259]
+                elif state == "ink":
+                    if new_contact:
+                        paths.append([pos.copy()])
+                        new_contact = False
+                    else:
+                        d = pos - origin
+                        if shape is not None:
+                            u = np.arange(1, 8) / 8
+                            paths[-1].extend(origin + (u + shape[1:-1, 0])[:, None] * d
+                                             + shape[1:-1, 1, None] * np.array([-d[1], d[0]]))
+                        paths[-1].append(pos.copy())
+                    origin = pos.copy()
+                    shape = None
+        return [np.asarray(p) / self.grid for p in paths], bool(paths) and state == "end"

@@ -54,3 +54,51 @@ uv run python -m inkzi.datasets.unit_cache ENCODED/*.parquet --vocab CODEC/strok
 uv run python -m inkzi.train_units UNIT_CACHE --vocab CODEC/stroke-bpe.json --out RUN
 uv run python -m inkzi.evaluate_units UNIT_CACHE --checkpoint RUN/best.pt --vocab CODEC/stroke-bpe.json --out EVAL
 ```
+
+## 笔迹推理预览
+
+用项目现有的 Python 环境启动。
+
+```powershell
+uv run --no-sync python tools/inference_viewer/serve.py
+```
+
+打开 [Inkzi 笔迹预览](http://127.0.0.1:8765/)。点击纸面直接输入，按 Enter 提交草稿并逐笔书写，按 Shift+Enter 在草稿中换行。已提交的文字随对应的字或词落笔而飘散。可以粘贴多行文字。空草稿时可用方向键移笔。纸面底部支持暂停、重播和拖动进度。
+
+回放时，铅笔保持斜向右侧的握笔角度，落笔时贴着轨迹，抬笔时离开纸面。暂停和写完后，铅笔悬停在行末旁边的留白处。
+
+「模型」默认使用不指定书写者和温度 0，也可手动指定编号、随机选择、调整温度和 Top K，或用当前参数重写整页。同一设备、同一份权重和同一段输入可用固定种子复现采样。
+
+「纸张」可选纸型和纸色，「墨水」可选墨色和笔画宽度。浏览器会记住这三组设置，也可以恢复默认。右上角「导出 PNG」保存当前纸张和完整笔迹，适用于暂停在任意进度时。
+
+默认适配器将汉字逐字送入模型，连续的英文字母整词送入。该权重的训练标签包含叠字符号「々」。0–9 和普通标点在训练标签中没有出现，混排时用普通字符显示。空格和换行参与排版。
+
+默认适配器读取 `out/2026-12-02/inkzi-recursive-ids-full-5x96-seed0/` 中的全递归 IDS 第 3 轮权重。可传 `--option archive_dir=PATH` 指定兼容的归档，或传 `--option device=cuda` 在 GPU 上推理。
+
+### 接入新的推理模型
+
+在 Python 模块中提供一个工厂函数。工厂接收 `--option` 传入的字符串参数，返回 `generate(text: str)`。该函数负责模型加载后的文本切分、推理和笔迹解码，返回按书写顺序排列的 JSON 书写项。把模块放在 `tools/inference_viewer/` 或 Python 模块搜索路径中，再指定工厂。
+
+```powershell
+uv run --no-sync python tools/inference_viewer/serve.py --adapter my_adapter:load --option weights=PATH
+```
+
+网页发送 `POST /api/generate`，请求体为 `{"text":"..."}`。服务将适配器返回的列表包装成 `{"items":[...]}`。书写项支持以下形状。
+
+```json
+[
+  {"kind":"ink","text":"一","advance":1.0,"strokes":[[[0.10,-0.40],[0.90,-0.44]]]},
+  {"kind":"literal","text":"，"},
+  {"kind":"space","text":" "},
+  {"kind":"break"}
+]
+```
+
+`ink` 的每条笔画是按时间排列的二维点序列，笔画之间抬笔。坐标和 `advance` 以 em 为单位，`x` 向右，`y` 向下，`y=0` 为基线。`advance` 是当前书写项的排版宽度。一个书写项可以是单字、词或模型生成的完整内容片段。
+
+适配器可以在返回的函数上挂载以下能力，网页通过 `GET /api/options` 按需显示控制项。
+
+- `writers` 列表的每一项包含字符串 `id`、`label` 和可选的 `group`。选择书写者时，服务通过 `writer` 关键字参数传递编号。
+- `sampling = True` 表示模型接受 `sampling={"temperature":0.5,"top_k":5,"seed":51}` 关键字参数。温度在 0 至 2 之间，Top K 是 1 至 64 的整数，种子是 0 至 2147483647 的整数。当前全递归适配器在温度 0 或 Top K 为 1 时采用贪心解码。
+
+只接收文本的适配器可以继续提供 `generate(text)`。纸面排版、动画和 PNG 导出使用适配器返回的书写项及当前纸墨设置。
