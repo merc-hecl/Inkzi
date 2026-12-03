@@ -12,9 +12,10 @@ DEFAULT_ARCHIVE = REPO / "out/2026-12-02/inkzi-recursive-ids-full-5x96-seed0"
 HAN = r"[\u3005\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0002ee5f\U0002f800-\U0002fa1f\U00030000-\U000323af]"
 WORD = r"[A-Za-z]+"
 INPUT = re.compile(
-    rf"(?P<han>{HAN})|(?P<word>{WORD})|(?P<break>\r\n|\r|\n)|(?P<space>[^\S\r\n]+)|(?P<literal>.)",
+    rf"(?P<han>{HAN})|(?P<word>{WORD})|(?P<break>\r\n|\r|\n)|(?P<space>[^\S\r\n]+)|(?P<character>.)",
     re.DOTALL,
 )
+LAYOUT_KINDS = {"break", "space"}
 
 
 def format_ink(label, paths, kind):
@@ -64,12 +65,12 @@ def load(archive_dir=None, device="cpu"):
     def generate_text(text, *, writer=None, sampling=None):
         name = writer_names[writer] if writer is not None else None
         items = [(match.lastgroup, match.group()) for match in INPUT.finditer(text)]
-        prompts = [(kind, label) for kind, label in items if kind in ("han", "word")]
+        prompts = [(kind, label) for kind, label in items if kind not in LAYOUT_KINDS]
         if not prompts:
-            raise ValueError("当前权重生成汉字和英文单词。数字和普通符号可随文字排版。")
+            raise ValueError("请输入要生成的文字。")
         for _, label in prompts:
             if len(label.encode("utf-8")) + 1 > model.config.max_text:
-                raise ValueError(f"英文单词超过模型的输入长度上限（{model.config.max_text - 1} 字节）。")
+                raise ValueError(f"单个书写单元超过模型的输入长度上限（{model.config.max_text - 1} 字节）。")
         sample = None
         if sampling and sampling["temperature"] > 0 and sampling["top_k"] > 1:
             generator = torch.Generator(device=device).manual_seed(sampling["seed"])
@@ -83,18 +84,27 @@ def load(archive_dir=None, device="cpu"):
                 model, vocabulary, [label for _, label in batch], device, writers=writers, sample=sample
             )
             for (kind, label), stream in zip(batch, streams):
-                if vocabulary.eos not in stream:
-                    raise ValueError(f"「{label}」未生成完整笔迹。")
-                paths, valid = vocabulary.strokes(stream[:stream.index(vocabulary.eos)])
-                paths = [path for path in paths if len(path)]
-                if not valid or not paths:
-                    raise ValueError(f"未能生成「{label}」的有效笔迹。")
-                generated.append(format_ink(label, paths, kind))
+                try:
+                    if vocabulary.eos not in stream:
+                        raise ValueError(f"「{label}」未生成完整笔迹。")
+                    paths, valid = vocabulary.strokes(stream[:stream.index(vocabulary.eos)])
+                    paths = [path for path in paths if len(path)]
+                    if not valid or not paths:
+                        raise ValueError(f"未能生成「{label}」的有效笔迹。")
+                    item = format_ink(label, paths, kind)
+                except ValueError:
+                    if kind in ("han", "word"):
+                        raise
+                    item = {"kind": "literal", "text": label}
+                generated.append(item)
         if not sample:
             unique = dict(zip(batches, generated))
             generated = [unique[prompt] for prompt in prompts]
-        ink = iter(generated)
-        return [next(ink) if kind in ("han", "word") else {"kind": kind, "text": label} for kind, label in items]
+        written = iter(generated)
+        return [
+            {"kind": kind, "text": label} if kind in LAYOUT_KINDS else next(written)
+            for kind, label in items
+        ]
 
     generate_text.writers = [
         {"id": writer, "label": writer, "group": writer_groups.get(name.split(":", 1)[0], "")}
