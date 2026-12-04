@@ -21,6 +21,19 @@
 
 以下是旧实验的运行记录。复跑时使用对应的本地实验代码、数据与词表。当前正式入口见 [训练流程](../README.md#正式训练流程)。
 
+### 单元实验复跑
+
+11 月 29 日的联合训练与 11 月 30 日的折线、字形实验共用 `train_units.py`、`evaluate_units.py` 和 `unit_inference.py`。三份文件归档在 `out/2026-11-30/inkzi-unit-experiment-tools/inkzi/`。从仓库根目录使用同目录下的 `replay.py` 加载这些模块及仓库内的公共依赖。
+
+```sh
+uv run --no-sync python out/2026-11-30/inkzi-unit-experiment-tools/replay.py -m inkzi.train_units --help
+uv run --no-sync python out/2026-11-30/inkzi-unit-experiment-tools/replay.py -m inkzi.evaluate_units --help
+```
+
+复跑 `compare_epochs.py`、`compare_polyline.py` 或 `pretrain.py` 时，把原脚本路径和参数传给 `replay.py`。
+
+### 原始命令
+
 Stroke BPE 实验使用 `python -m inkzi.datasets.stroke_tokens train` 生成候选词表。默认每 em 48 格、最多 1,024 条合并规则。采样只在训练切分中进行，并按语料来源和样本类型限制样本及基础指令数量。编码缓存记录固定词表的 SHA-256 指纹。
 
 ```sh
