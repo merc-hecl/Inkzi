@@ -1,7 +1,6 @@
-"""Encode Make Me a Hanzi stroke medians with an archived direct-curve encoder."""
+"""Encode Make Me a Hanzi stroke medians with the direct-curve encoder."""
 
 import argparse
-import ctypes
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -12,6 +11,7 @@ from tempfile import NamedTemporaryFile
 import numpy as np
 import torch
 
+from .curve_encoder import CurveEncoder
 from .token_cache import Vocabulary
 
 
@@ -64,41 +64,10 @@ def read_glyphs(raw):
 
 
 def encode_glyphs(glyphs, config, encoder, dll_dir):
-    if config["format"] != "inkzi-direct-curve-v1" or (config["grid"], config["tolerance"]) != (96, 0.012):
-        raise ValueError("the archived native encoder uses the 96-cell, 0.012 em curve configuration")
-    shapes = np.array(config["curves"], dtype="<f8")
-    moves = np.array(config["moves"], dtype="<i4")
-    if shapes.shape != (96, 9, 2) or moves.shape != (640, 2):
-        raise ValueError("the native encoder expects 96 shape templates and 640 move tokens")
-    phrases = np.full((len(config["phrases"]), 4), -1, dtype="<i4")
-    for i, phrase in enumerate(config["phrases"]):
-        phrases[i, :len(phrase)] = phrase
-
     strokes = [stroke for glyph in glyphs for stroke in glyph]
-    points = np.concatenate(strokes).astype(np.float32).astype("<f8")
-    glyph_to_stroke = np.r_[0, np.cumsum([len(glyph) for glyph in glyphs])].astype("<i4")
-    stroke_to_point = np.r_[0, np.cumsum([len(stroke) for stroke in strokes])].astype("<i4")
-    capacity = 12 * np.diff(stroke_to_point[glyph_to_stroke]) + 2 * np.diff(glyph_to_stroke) + 4
-    offset = np.r_[0, np.cumsum(capacity)].astype("<i4")
-    ids = np.empty(offset[-1], dtype="<u2")
-    lengths = np.empty(len(glyphs), dtype="<i4")
-
-    dll_search = os.add_dll_directory(str(dll_dir.resolve())) if dll_dir else None
-    try:
-        dll = ctypes.CDLL(str(encoder.resolve()))
-        pointer = ctypes.c_void_p
-        dll.init.argtypes = [pointer, pointer, pointer, ctypes.c_int]
-        dll.init.restype = None
-        dll.encode.argtypes = [ctypes.c_int, pointer, pointer, pointer, pointer, pointer, pointer, ctypes.c_int]
-        dll.encode.restype = ctypes.c_int
-        dll.init(shapes.ctypes.data, moves.ctypes.data, phrases.ctypes.data, len(phrases))
-        if dll.encode(len(glyphs), points.ctypes.data, glyph_to_stroke.ctypes.data, stroke_to_point.ctypes.data,
-                      offset.ctypes.data, ids.ctypes.data, lengths.ctypes.data, 4):
-            raise ValueError("glyph encoding exceeded the stream buffer")
-    finally:
-        if dll_search:
-            dll_search.close()
-    return ids, lengths, offset
+    glyph_to_stroke = np.r_[0, np.cumsum([len(glyph) for glyph in glyphs])]
+    stroke_to_point = np.r_[0, np.cumsum([len(stroke) for stroke in strokes])]
+    return CurveEncoder(config, encoder, dll_dir).encode(np.concatenate(strokes), glyph_to_stroke, stroke_to_point)
 
 
 def build(args):

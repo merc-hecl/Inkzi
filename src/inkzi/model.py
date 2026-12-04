@@ -1,3 +1,5 @@
+"""Online handwriting models and their shared autoregressive decoder."""
+
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
@@ -7,6 +9,7 @@ from torch.nn import functional as F
 
 from .datasets.stroke_bpe import DOWN, UP
 from .datasets.polyline import RADIX, VECTOR_FIRST
+from .datasets.text_conditions import TEXT_PAD
 from .stroke_layout import StrokePlanner, layout_features, layout_supervision
 
 
@@ -445,3 +448,52 @@ class InkTransformer(nn.Module):
             if (step % 16 == 0 or step + 1 == limit) and done.all().item():
                 return generated[:, :step + 1 - len(prefix)]
         return generated
+
+
+@dataclass(frozen=True)
+class InkConfig(ModelConfig):
+    text_vocab_size: int = 0
+    writer_count: int = 0
+    component_count: int = 0
+    text_conditions_sha256: str = ""
+
+
+class InkModel(InkTransformer):
+    """Condition the decoder on codepoints, ordered IDS trees and an optional writer."""
+
+    def __init__(self, config, vocabulary, forest):
+        super().__init__(config, vocabulary.deltas, direct=vocabulary.direct)
+        width = config.width
+        self.text_embedding = nn.Embedding(config.text_vocab_size, width, padding_idx=TEXT_PAD)
+        self.writer = nn.Embedding(config.writer_count + 2, width)
+        self.component = nn.Embedding(config.component_count, width, padding_idx=0)
+        self.compose = nn.Sequential(nn.Linear(4 * width, width), nn.GELU(), nn.Linear(width, width))
+        self.leaf_count = int(forest["level_ends"][0])
+        ends = forest["level_ends"].tolist()
+        self.levels = tuple(zip(ends, ends[1:]))
+        for name in ("roots", "symbols", "children"):
+            self.register_buffer("tree_" + name, torch.from_numpy(forest[name]), persistent=False)
+
+    @staticmethod
+    def pack(text, writer_ids=None):
+        writers = text.new_zeros(len(text)) if writer_ids is None else writer_ids + 1
+        return torch.cat((writers[:, None], text), dim=1)
+
+    def forward(self, tokens, text, *, writer_ids=None):
+        return super().forward(tokens, self.pack(text, writer_ids))
+
+    def text_context(self, prompt, glyph=None):
+        if glyph is not None:
+            raise ValueError("InkModel accepts text and writer identities")
+        writers, text = prompt[:, 0], prompt[:, 1:]
+        values = self.component(self.tree_symbols[:self.leaf_count])
+        for start, end in self.levels:
+            operators = self.component(self.tree_symbols[start:end])
+            children = values[self.tree_children[start:end]].flatten(1)
+            composed = self.compose(torch.cat((operators, children), dim=1)).to(values.dtype)
+            values = torch.cat((values, composed), dim=0)
+        structure = values[self.tree_roots[text]]
+        content = self.text_embedding(text) + self.text_position.weight[:text.shape[1]] + structure
+        memory = rms(torch.cat((self.writer(writers)[:, None], content), dim=1))
+        mask = torch.cat((torch.ones_like(writers[:, None], dtype=torch.bool), text != TEXT_PAD), dim=1)
+        return [block.cross_attn.memory(memory) for block in self.blocks], mask[:, None, None, :]

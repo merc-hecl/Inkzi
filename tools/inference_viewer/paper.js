@@ -62,11 +62,11 @@ function layStroke(raw, start, em) {
 }
 
 export function layout(context, items, width, viewportHeight, offset) {
-  const compact = width < 620;
-  const em = (compact ? .82 : 1) * 59;
-  const margin = Math.min(compact ? 25 : 56, width * .19);
-  const lineWidth = compact ? 520 : 1040;
-  const penRoom = compact ? 8 : 40;
+  const narrow = width < 620;
+  const em = (narrow ? .82 : 1) * 59;
+  const margin = Math.min(narrow ? 25 : 56, width * .19);
+  const lineWidth = narrow ? 520 : 1040;
+  const penRoom = narrow ? 8 : 40;
   const available = Math.max(1, Math.min(lineWidth, width - 2 * margin - Math.min(penRoom, width * .14)));
   const right = margin + available;
   // Keep the first strokes below the controls at the top of the paper.

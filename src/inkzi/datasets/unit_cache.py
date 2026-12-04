@@ -10,7 +10,7 @@ import pyarrow.compute as pc
 import pyarrow.dataset as ds
 import pyarrow.parquet as pq
 
-from .parquet import save_json
+from .parquet import parquet_paths, save_json
 from .token_cache import InkRow, Vocabulary, language_of
 
 
@@ -210,7 +210,7 @@ def validation_units(cache, split, seed, atom_count=192, phrase_count=64, *, sam
 
 def main():
     parser = argparse.ArgumentParser(description="Pack encoded single characters, words and recorded short phrases for joint training.")
-    parser.add_argument("inputs", nargs="+", type=Path)
+    parser.add_argument("inputs", nargs="+", type=Path, help="Encoded Parquet files or directories")
     parser.add_argument("--vocab", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--max-strokes", type=int, default=768)
@@ -218,7 +218,8 @@ def main():
     args = parser.parse_args()
     if not 2 <= args.max_strokes <= 65535 or not 1 <= args.max_text <= 255:
         parser.error("stroke or text length is outside the cache format range")
-    build_unit_cache(args.inputs, args.vocab, args.out, args.max_strokes, args.max_text)
+    paths = [path for source in args.inputs for path in (parquet_paths([source]) if source.is_dir() else [source])]
+    build_unit_cache(paths, args.vocab, args.out, args.max_strokes, args.max_text)
 
 
 if __name__ == "__main__":

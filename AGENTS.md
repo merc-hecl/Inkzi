@@ -5,6 +5,10 @@
 - Follow the Conventional Commits specification for all Git commit messages.
 - Do not write tests for any change unless the user explicitly asks for them.
 
+## Research scope and comparisons
+
+- Develop a shared pen-motion vocabulary for Chinese, English, digits, and common symbols. Preserve joins within characters and words. Study joins between neighboring Han characters and between neighboring English words in short real sequences. Defer full-line and mixed-line generation until after this stage.
+
 ## Experiment archives
 
 - Use each experiment's start date in Beijing time. Under `out/YYYY-MM-DD/`, give each experiment its own directory for configuration, training logs, weights, evaluation results, and samples.

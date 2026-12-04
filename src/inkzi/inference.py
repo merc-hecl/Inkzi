@@ -1,0 +1,140 @@
+"""Load Inkzi checkpoints and generate normalized pen trajectories."""
+
+import argparse
+from dataclasses import dataclass
+from hashlib import sha256
+from io import BytesIO
+import json
+from pathlib import Path
+
+import torch
+
+from .datasets.text_conditions import TextVocabulary, load_conditions
+from .datasets.token_cache import Vocabulary
+from .model import InkConfig, InkModel
+
+
+RUN_FORMAT = "inkzi-run-v1"
+
+
+def artifact(run, entry):
+    raw = (run / entry["file"]).read_bytes()
+    if sha256(raw).hexdigest() != entry["sha256"]:
+        raise ValueError(f"run artifact does not match the manifest: {entry['file']}")
+    return raw
+
+
+@dataclass(frozen=True)
+class InkGenerator:
+    model: InkModel
+    vocabulary: Vocabulary
+    text_vocab: TextVocabulary
+    writer_ids: dict
+    device: torch.device
+
+    def validate_prompt(self, label):
+        limit = self.model.config.max_text - 1
+        if len(label) > limit:
+            raise ValueError(f"单个书写单元超过模型的输入长度上限（{limit} 个字符）。")
+        self.text_vocab.encode(label)
+
+    @torch.inference_mode()
+    def generate_batch(self, labels, writer=None, sample=None):
+        text = self.text_vocab.batch(labels, self.device)
+        if text.size(1) > self.model.config.max_text:
+            self.validate_prompt(max(labels, key=len))
+        ids = None
+        if writer is not None:
+            ids = text.new_full((len(text),), self.writer_ids[writer])
+        vocab = self.vocabulary
+        return self.model.decode(
+            self.model.pack(text, ids), vocab.bos, vocab.eos, vocab.pad,
+            self.model.config.max_strokes, sample=sample,
+        ).tolist()
+
+
+def load_run(run, *, epoch=None, device="cpu", repo_root=None):
+    run = Path(run).resolve()
+    manifest_bytes = (run / "manifest.json").read_bytes()
+    manifest = json.loads(manifest_bytes)
+    completion_path = run / "complete.json"
+    complete = json.loads(completion_path.read_bytes()) if completion_path.is_file() else None
+    if epoch is None:
+        if complete is None:
+            raise ValueError("the run is unfinished; select a saved epoch explicitly")
+        epoch = complete["epoch"]
+    if epoch < 1 or epoch > len(manifest["epoch_steps"]):
+        raise ValueError(f"epoch {epoch} is outside the run schedule")
+    checkpoint = (run / f"epoch-{epoch}.pt").read_bytes()
+    if complete and (not complete["epoch_end"] or sha256(manifest_bytes).hexdigest() != complete["manifest_sha256"]
+                     or (epoch == complete["epoch"] and sha256(checkpoint).hexdigest() != complete["checkpoint_sha256"])):
+        raise ValueError(f"the checkpoint or manifest differs from the completed run in {run}")
+
+    if "codec" in manifest and "writers" in manifest:
+        raw_vocabulary = artifact(run, manifest["codec"])
+        raw_conditions = artifact(run, manifest["text_condition"])
+        names = json.loads(artifact(run, manifest["writers"]))
+    else:
+        # Archived experiments refer to the original cache for writer ordering.
+        repo = Path(repo_root) if repo_root else next(
+            (parent for parent in run.parents if (parent / "pyproject.toml").is_file()), Path.cwd()
+        )
+        raw_vocabulary = (repo / manifest["settings"]["vocab"]).read_bytes()
+        raw_conditions = (run / manifest["text_condition"]["file"]).read_bytes()
+        writer_manifest = repo / manifest["training_cache"] / "manifest.json"
+        names = json.loads(writer_manifest.read_bytes())["writer_id_to_name"]
+
+    saved = torch.load(BytesIO(checkpoint), map_location="cpu", weights_only=True)
+    config = InkConfig(**saved["config"])
+    vocabulary = Vocabulary(raw_vocabulary)
+    forest = load_conditions(raw_conditions)
+    text_vocab = TextVocabulary(forest["codepoints"])
+    if (saved["step"] != sum(manifest["epoch_steps"][:epoch])
+            or json.loads(json.dumps(saved["config"])) != manifest["model"]
+            or vocabulary.direct is None or saved["codec_sha256"] != vocabulary.digest
+            or sha256(raw_conditions).hexdigest() != config.text_conditions_sha256
+            or text_vocab.size != config.text_vocab_size or len(names) != config.writer_count
+            or len(set(names)) != len(names)):
+        raise ValueError("weights, curve vocabulary, text conditions or writer IDs do not agree")
+    device = torch.device(device)
+    if device.type == "cpu":
+        torch.set_num_threads(2)
+    torch.set_float32_matmul_precision("high")
+    model = InkModel(config, vocabulary, forest)
+    model.load_state_dict(saved["model"])
+    model.to(device).eval()
+    return InkGenerator(model, vocabulary, text_vocab, {name: i for i, name in enumerate(names)}, device)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("text", nargs="+", help="One Han character or English word per argument")
+    parser.add_argument("--run", type=Path, required=True)
+    parser.add_argument("--epoch", type=int)
+    parser.add_argument("--device", default="cpu")
+    parser.add_argument("--writer", type=int, help="One-based writer ID, as used by the viewer")
+    parser.add_argument("--out", type=Path)
+    args = parser.parse_args()
+    generator = load_run(args.run, epoch=args.epoch, device=args.device)
+    writer = None
+    if args.writer is not None:
+        if not 1 <= args.writer <= len(generator.writer_ids):
+            parser.error("--writer must be an ID in the run's writer table")
+        writer = list(generator.writer_ids)[args.writer - 1]
+    vocab = generator.vocabulary
+    items = []
+    for label, sequence in zip(args.text, generator.generate_batch(args.text, writer), strict=True):
+        ended = vocab.eos in sequence
+        tokens = sequence[:sequence.index(vocab.eos)] if ended else sequence
+        paths, valid = vocab.strokes(tokens)
+        items.append({"text": label, "complete": ended, "valid": bool(ended and valid),
+                      "tokens": tokens, "strokes": [path.tolist() for path in paths]})
+    result = json.dumps(items, ensure_ascii=False, allow_nan=False) + "\n"
+    if args.out:
+        args.out.write_text(result, encoding="utf-8")
+    else:
+        print(result, end="")
+
+
+if __name__ == "__main__":
+    main()

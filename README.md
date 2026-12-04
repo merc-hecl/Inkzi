@@ -2,7 +2,7 @@
 
 Inkzi 是一个在线手写生成研究项目，目标是根据文本生成中文、英文和中英混排的有序笔迹。
 
-实验过程、样张和方案取舍见 [研究日记](progess.md)。
+实验过程、样张和方案取舍见 [研究日记](progess.md)。 按日期查历史脚本和本地工件见 [实验归档索引](docs/experiments.md)。
 
 ## 数据来源与划分
 
@@ -20,39 +20,65 @@ Inkzi 是一个在线手写生成研究项目，目标是根据文本生成中�
 uv sync --locked
 ```
 
-## 数据处理
+## 正式训练流程
 
-数据处理分为原始格式转换、坐标归一化和缓存编码。下面的路径为调用示例，分别指向原始语料和各阶段的输出目录。`CODEC/stroke-bpe.json` 指向所选用的固定词表。
+当前模型按单个汉字或一个英文词生成笔迹。文字查训练集码点词表，汉字的有序 IDS 拆分与整字向量融合。中英文共用曲线词表和自回归解码器。
+
+| 环节 | 代码 |
+| --- | --- |
+| 转换、清洗、归一化 | [datasets](src/inkzi/datasets/)，入口 `convert` 和 `normalization` |
+| 曲线词表拟合、轨迹编码 | [curve_tokens.py](src/inkzi/datasets/curve_tokens.py) 和 [原生编码源码](src/inkzi/datasets/native/) |
+| 笔迹缓存、文字词表及 IDS | [unit_cache.py](src/inkzi/datasets/unit_cache.py) 和 [text_conditions.py](src/inkzi/datasets/text_conditions.py) |
+| 模型与训练 | [model.py](src/inkzi/model.py) 和 [train.py](src/inkzi/train.py) |
+| 命令行推理与网页 | [inference.py](src/inkzi/inference.py) 和 [inference_viewer](tools/inference_viewer/) |
+
+### 转换与归一化
+
+`INPUT/CASIA` 保存官方解压目录，`INPUT/extended_dataset` 保存 DeepWriting 的两个集合。`RAW`、`NORMALIZED`、`CODEC` 和 `ENCODED` 是各阶段的输出路径。
 
 ```sh
-uv run python -m inkzi.datasets.convert pot INPUT/Pot1.0Train --out RAW/Pot1.0Train.parquet
-uv run python -m inkzi.datasets.convert wptt INPUT --out RAW/wptt.parquet
+uv run python -m inkzi.datasets.convert pot INPUT/CASIA --out RAW/pot.parquet
+uv run python -m inkzi.datasets.convert wptt INPUT/CASIA --out RAW/wptt.parquet
 uv run python -m inkzi.datasets.convert deepwriting INPUT/extended_dataset --out RAW/deepwriting.parquet
 uv run python -m inkzi.datasets.normalization fit RAW --out CODEC/normalization.json
 uv run python -m inkzi.datasets.normalization apply RAW --profile CODEC/normalization.json --out NORMALIZED
-uv run python -m inkzi.datasets.stroke_tokens encode NORMALIZED --vocab CODEC/stroke-bpe.json --out ENCODED
 ```
 
-转换保留原始坐标、笔画顺序、样本与书写者 ID。归一化 `fit` 只在训练切分上估计尺度，`apply` 用固定配置处理全部切分，并保存每条记录的逆变换参数。
+转换保留原始坐标、笔画顺序、转写、样本和书写者 ID。转换报告记录各切分的样本数和清洗原因。归一化 `fit` 从训练切分估计尺度，`apply` 用固定配置处理全部切分，并保存每条记录的逆变换参数。
 
-中英文及真实混排共用同一份 Stroke BPE 词表。词表 JSON 固定网格、合并顺序和 token ID，编码缓存记录该文件的 SHA-256 指纹。转换产出 `.report.json`，汇总各切分的样本与书写者计数。
+### 拟合曲线词表与编码
 
-如需进行词表对比实验，可用 `python -m inkzi.datasets.stroke_tokens train` 生成候选词表。默认每 em 48 格、最多 1,024 条合并规则，采样仅来自训练切分，并按语料来源和样本类型限制样本数与基础指令数。
+曲线词表使用 96 格/em 网格和 0.012 em 误差阈值。`fit` 从训练切分的汉字和英文词中分组采样，拟合曲线模板、位移表和常见 token 短语。`encode` 对各切分使用同一词表，并记录其指纹。当前原子训练入口编码单个汉字及纯英文字母词。
 
-## 手写模型训练
-
-整行训练直接读取编码后的 Parquet 和对应词表。
+Windows 上用 MinGW-w64 的 `g++` 编译。可用 `--cxx` 指定编译器路径。若 MinGW 运行库未在搜索路径中，给 `fit` 和 `encode` 传 `--dll-dir MINGW_BIN`。Linux 上将输出文件名改为 `curve-encoder.so`。
 
 ```sh
-uv run python -m inkzi.train ENCODED/wptt.parquet ENCODED/deepwriting.parquet --vocab CODEC/stroke-bpe.json --out RUN
+uv run python -m inkzi.datasets.curve_tokens build --out CODEC/curve-encoder.dll
+uv run python -m inkzi.datasets.curve_tokens fit NORMALIZED --encoder CODEC/curve-encoder.dll --out CODEC/direct-curve.json
+uv run python -m inkzi.datasets.curve_tokens encode NORMALIZED --encoder CODEC/curve-encoder.dll --vocab CODEC/direct-curve.json --out ENCODED
 ```
 
-中文单字与英文单词联合训练先构建缓存，再用同一份词表训练和评估。
+复用已训练权重时，用训练时的曲线词表直接编码。当前模型所用词表是 `out/2026-11-30/inkzi-direct-curve-full-codec/direct-curve.json`。正式 `fit` 会按给定输入和种子重新抽样，历史拟合的精确样本见归档。
+
+### 训练与检查点
+
+单字和英文词缓存使用训练切分。缓存的 `writer_id_to_name` 按轨迹使用的作者编号排序，`train_writers` 记录训练集成员。训练从缓存提取码点词表，并用 [Make Me a Hanzi](https://github.com/skishore/makemeahanzi) 的 `dictionary.txt` 构建有序 IDS 条件。
 
 ```sh
-uv run python -m inkzi.datasets.unit_cache ENCODED/*.parquet --vocab CODEC/stroke-bpe.json --out UNIT_CACHE
-uv run python -m inkzi.train_units UNIT_CACHE --vocab CODEC/stroke-bpe.json --out RUN
-uv run python -m inkzi.evaluate_units UNIT_CACHE --checkpoint RUN/best.pt --vocab CODEC/stroke-bpe.json --out EVAL
+uv run python -m inkzi.datasets.unit_cache ENCODED --vocab CODEC/direct-curve.json --out UNIT_CACHE
+uv run python -m inkzi.train --cache UNIT_CACHE --vocab CODEC/direct-curve.json --ids INPUT/dictionary.txt --out RUN --device cuda --epochs 3 --english-repeats 55
+```
+
+`RUN` 是新的输出目录，建议放在 `out/YYYY-MM-DD/`。它保存曲线词表、IDS 条件、作者表、运行配置、`metrics.jsonl` 和各轮权重。推理使用整份运行目录。`--conditions PATH` 可复用相同码点词表的完整 IDS 条件。`--init-from RUN` 可加载曲线词表、文字条件、作者编号和模型配置均一致的初始权重。
+
+加 `--recovery-every 100` 可保存恢复点。恢复未结束的训练时，用相同输入与设置运行并加 `--resume`。正式入口默认从头训练。12 月 4 日使用匹配初值和固定留出字的实验配方在原归档。
+
+### 命令行推理
+
+每个位置参数是一个书写单元。输出含笔迹 token、归一化坐标和有效性状态。默认读取已完成运行的末轮，也可用 `--epoch` 指定已保存的轮次。
+
+```sh
+uv run python -m inkzi.inference 候 association --run RUN --out PREDICTIONS.json
 ```
 
 ## 笔迹推理预览
@@ -73,7 +99,7 @@ uv run --no-sync python tools/inference_viewer/serve.py
 
 默认适配器将连续的英文字母作为一个书写单元，汉字逐字生成，空格和换行参与排版。词表由训练集中的汉字和英文字母构成，数字、标点和未收录的汉字会提示超出词表。
 
-默认适配器读取 `out/2026-12-04/inkzi-compact-text-tree-ids-balanced-full-5x96-seed0/epoch-3.pt`，即中英文曝光接近 1:1 的统一编码版第 3 轮权重。可传 `--option archive_dir=PATH` 指定兼容的归档，或传 `--option device=cuda` 在 GPU 上推理。原全递归 IDS 适配器可用 `--adapter recursive_ids:load` 启动。
+网页和命令行共用同一加载器。网页默认加载中英文均衡采样后的第 3 轮权重，运行目录见 [实验归档索引](docs/experiments.md)。可传 `--option archive_dir=RUN` 指定运行目录，或传 `--option device=cuda` 在 GPU 上推理。原全递归 IDS 适配器可用 `--adapter recursive_ids:load` 启动。
 
 ### 接入新的推理模型
 
@@ -99,6 +125,6 @@ uv run --no-sync python tools/inference_viewer/serve.py --adapter my_adapter:loa
 适配器可以在返回的函数上挂载以下能力，网页通过 `GET /api/options` 按需显示控制项。
 
 - `writers` 列表的每一项包含字符串 `id`、`label` 和可选的 `group`。选择书写者时，服务通过 `writer` 关键字参数传递编号。
-- `sampling = True` 表示模型接受 `sampling={"temperature":0.5,"top_k":5,"seed":51}` 关键字参数。温度在 0 至 2 之间，Top K 是 1 至 64 的整数，种子是 0 至 2147483647 的整数。当前全递归适配器在温度 0 或 Top K 为 1 时采用贪心解码。
+- `sampling = True` 表示模型接受 `sampling={"temperature":0.5,"top_k":5,"seed":51}` 关键字参数。温度在 0 至 2 之间，Top K 是 1 至 64 的整数，种子是 0 至 2147483647 的整数。温度为 0 或 Top K 为 1 时用贪心解码。
 
 只接收文本的适配器可以继续提供 `generate(text)`。纸面排版、动画和 PNG 导出使用适配器返回的书写项及当前纸墨设置。
