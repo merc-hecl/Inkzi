@@ -343,8 +343,11 @@ class InkTransformer(nn.Module):
                                                self.config.layout_grid)
         return logits
 
-    @torch.inference_mode()
     def greedy(self, text, bos, eos, pad, limit, *, prefix=(), layout=None, glyph=None):
+        return self.decode(text, bos, eos, pad, limit, prefix=prefix, layout=layout, glyph=glyph)
+
+    @torch.inference_mode()
+    def decode(self, text, bos, eos, pad, limit, *, prefix=(), layout=None, glyph=None, sample=None):
         if layout is not None and not self.config.layout_slots:
             raise ValueError("a supplied layout requires an enabled stroke planner")
         limit = min(limit, self.config.max_strokes)
@@ -428,7 +431,15 @@ class InkTransformer(nn.Module):
                 finished_axis = digit_count[:, 0].amax(dim=-1) >= self.config.anchor_digits
                 phase = torch.where(finished_axis, phase + 3, phase)
                 scores = scores.masked_fill(~allowed_tokens[phase], -torch.inf)
-            token = scores.argmax(dim=-1).masked_fill(done, pad)[:, None]
+            if sample is None:
+                token = scores.argmax(dim=-1, keepdim=True)
+            else:
+                temperature, top_k, generator = sample
+                top_scores, choices = scores.topk(top_k, dim=-1)
+                probabilities = (top_scores.float() / temperature).softmax(dim=-1)
+                indices = torch.multinomial(probabilities, 1, generator=generator)
+                token = choices.gather(-1, indices)
+            token = token.masked_fill(done[:, None], pad)
             generated[:, step - len(prefix)] = token[:, 0]
             done |= token[:, 0] == eos
             if (step % 16 == 0 or step + 1 == limit) and done.all().item():

@@ -123,7 +123,7 @@ class ViewerHandler(BaseHTTPRequestHandler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765, help="Local HTTP port")
-    parser.add_argument("--adapter", default="recursive_ids:load", help="Adapter factory as module:function")
+    parser.add_argument("--adapter", default="compact_ids:load", help="Adapter factory as module:function")
     parser.add_argument("--option", action="append", default=[], metavar="NAME=VALUE",
                         help="Pass a string keyword argument to the adapter factory")
     args = parser.parse_args()

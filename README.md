@@ -71,9 +71,9 @@ uv run --no-sync python tools/inference_viewer/serve.py
 
 「纸张」可选纸型和纸色，「墨水」可选墨色和笔画宽度。浏览器会记住这三组设置，也可以恢复默认。右上角「导出 PNG」保存当前纸张和完整笔迹，适用于暂停在任意进度时。
 
-默认适配器将连续的英文字母作为一个书写单元，汉字、数字和标点等其他字符逐字送入模型。例如 `A2` 会拆成 `A` 和 `2`。当前权重的训练标签没有覆盖 0–9 和普通标点，生成的字形可能不准确。模型无法生成有效笔迹时，数字和标点等字符用字体排版。空格和换行参与排版。
+默认适配器将连续的英文字母作为一个书写单元，汉字逐字生成，空格和换行参与排版。词表由训练集中的汉字和英文字母构成，数字、标点和未收录的汉字会提示超出词表。
 
-默认适配器读取 `out/2026-12-02/inkzi-recursive-ids-full-5x96-seed0/` 中的全递归 IDS 第 3 轮权重。可传 `--option archive_dir=PATH` 指定兼容的归档，或传 `--option device=cuda` 在 GPU 上推理。
+默认适配器读取 `out/2026-12-04/inkzi-compact-text-tree-ids-balanced-full-5x96-seed0/epoch-3.pt`，即中英文曝光接近 1:1 的统一编码版第 3 轮权重。可传 `--option archive_dir=PATH` 指定兼容的归档，或传 `--option device=cuda` 在 GPU 上推理。原全递归 IDS 适配器可用 `--adapter recursive_ids:load` 启动。
 
 ### 接入新的推理模型
 
