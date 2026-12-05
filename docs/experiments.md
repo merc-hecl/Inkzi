@@ -16,6 +16,10 @@
 | 2026-12-04 | 封闭词表、每字一个 IDS 向量 | `out/2026-12-04/inkzi-compact-text-tree-ids-full-5x96-seed0/run_training.py`、`evaluate_final.py` 与 `investigate_english.py` |
 | 2026-12-04 | 中英文采样接近 1:1 | `out/2026-12-04/inkzi-compact-text-tree-ids-balanced-full-5x96-seed0/run_training.py` 与 `evaluate_balanced.py` |
 | 2026-12-04 | 下一阶段数据可行性和正式入口 | `out/2026-12-04/inkzi-next-stage-data-audit/` 的 `audit.py`、`audit.json`、`replay_symbols.py` 和 `symbol-replay.json`，以及 `out/2026-12-04/inkzi-pipeline-check/verify_pipeline.py` |
+| 2026-12-04 | 短段微调 | `out/2026-12-04/inkzi-short-segment-finetune/` 保存原采样的短段配方和权重 |
+| 2026-12-05 | 短段三类采样对照 | `out/2026-12-05/inkzi-short-segment-balanced/` 的 `train_balanced.py`、`sampling-plan.json` 和 `evaluation/` |
+| 2026-12-05 | 全量书写单元数据和训练配方 | `out/2026-12-05/inkzi-full-unit-data/` 保存划分、数据处理脚本、缓存和词表。`out/2026-12-05/inkzi-full-unit-training-plan/` 保存逐行采样计划、显存复测和训练配方 |
+| 2026-12-05 | 全量书写单元模型与三套独立外测 | `out/2026-12-05/inkzi-full-unit-8x128-seed0/` 下的 `run/` 保存网页默认的第 3 轮权重和配套词表，`evaluation/` 保存外测协议、计分和笔迹 |
 
 ## 历史命令
 
