@@ -14,8 +14,9 @@ from .parquet import parquet_paths, save_json
 from .token_cache import InkRow, Vocabulary, language_of
 
 
-KINDS = ("Chinese character", "English word", "Chinese phrase", "English phrase", "Mixed phrase")
-ATOMIC = (0, 1)
+KINDS = ("Chinese character", "English word", "Chinese phrase", "English phrase", "Mixed phrase", "Other character")
+OTHER_CHARACTER = 5
+ATOMIC = (0, 1, OTHER_CHARACTER)
 SCRIPT_UNIT = re.compile(r"[A-Za-z]+(?:['’\-][A-Za-z]+)*|[\u3400-\u9fff]")
 CHAR_PATTERN = r"^\p{Han}$"
 WORD_PATTERN = r"^[A-Za-z]+(?:['’\-][A-Za-z]+)*$"
@@ -37,13 +38,26 @@ def unit_kind(level, label):
     return None
 
 
-def select_batch(batch, level, max_strokes, max_text):
+def atomic_label_mask(labels, level):
+    nonspace = pc.match_substring_regex(labels, r"^[^\s\p{Z}]+$")
+    if level == "character":
+        return pc.and_(nonspace, pc.equal(pc.utf8_length(labels), 1))
+    return nonspace
+
+
+def select_batch(batch, level, max_strokes, max_text, *, all_units=False):
     labels = batch["label"]
     sizes = pc.binary_length(labels)
     ink = batch["token_count"]
     eligible = pc.and_(pc.and_(pc.greater(ink, 0), pc.less(ink, max_strokes)),
                        pc.and_(pc.greater(sizes, 0), pc.less_equal(sizes, max_text)))
     if level in ("character", "word"):
+        if all_units:
+            selected = batch.filter(pc.and_(eligible, atomic_label_mask(labels, level)))
+            if level == "character":
+                han = pc.match_substring_regex(selected["label"], CHAR_PATTERN).to_numpy(zero_copy_only=False)
+                return selected, np.where(han, 0, OTHER_CHARACTER).astype(np.uint8)
+            return selected, np.full(len(selected), 1, dtype=np.uint8)
         kind = 0 if level == "character" else 1
         selected = batch.filter(pc.and_(eligible, pc.match_substring_regex(labels, CHAR_PATTERN if kind == 0 else WORD_PATTERN)))
         return selected, np.full(len(selected), kind, dtype=np.uint8)
@@ -54,7 +68,7 @@ def select_batch(batch, level, max_strokes, max_text):
     return selected.filter(pa.array(keep)), kinds[keep]
 
 
-def build_unit_cache(paths, vocab_path, out, max_strokes, max_text):
+def build_unit_cache(paths, vocab_path, out, max_strokes, max_text, *, all_units=False):
     vocabulary = Vocabulary(vocab_path.read_bytes())
     sources = []
     writer_ids = {}
@@ -81,7 +95,7 @@ def build_unit_cache(paths, vocab_path, out, max_strokes, max_text):
                     batch_size=32768,
                 )
                 for batch in scan.to_batches():
-                    selected, kinds = select_batch(batch, level, max_strokes, max_text)
+                    selected, kinds = select_batch(batch, level, max_strokes, max_text, all_units=all_units)
                     if not len(selected):
                         continue
                     labels = selected["label"]
@@ -115,7 +129,8 @@ def build_unit_cache(paths, vocab_path, out, max_strokes, max_text):
                                      "stroke_tokens": dict(tokens), "train_writers": sorted(writer_ids),
                                      "writer_id_to_name": list(writer_ids),
                                      "max_strokes": max_strokes, "max_text": max_text,
-                                     **({"atomic_only": True} if vocabulary.polyline or vocabulary.direct else {})})
+                                     **({"atomic_only": True} if vocabulary.polyline or vocabulary.direct else {}),
+                                     **({"all_units": True} if all_units else {})})
 
 
 class UnitCache:
@@ -146,6 +161,7 @@ def validation_units(cache, split, seed, atom_count=192, phrase_count=64, *, sam
     manifest = cache.manifest
     seen = set(manifest["train_writers"])
     atomic_only = manifest.get("atomic_only", False)
+    all_units = manifest.get("all_units", False)
     excluded = manifest.get("excluded_characters", ()) if split == "val" else ()
     if sample_ids is not None and not atomic_only:
         raise ValueError("fixed held-out IDs are supported on character and word caches")
@@ -165,8 +181,11 @@ def validation_units(cache, split, seed, atom_count=192, phrase_count=64, *, sam
                 include &= ~pc.field("label").isin(excluded)
             size = atom_count
             if sample_ids is not None:
-                group = KINDS[0] if level == "character" else KINDS[1]
-                ids = sample_ids.get(group, ())
+                if level == "character":
+                    sampled_kinds = (0, OTHER_CHARACTER) if all_units else (0,)
+                else:
+                    sampled_kinds = (1,)
+                ids = [sample for kind in sampled_kinds for sample in sample_ids.get(KINDS[kind], ())]
                 if not ids:
                     continue
                 include &= pc.field("id").isin(list(ids))
@@ -177,7 +196,7 @@ def validation_units(cache, split, seed, atom_count=192, phrase_count=64, *, sam
             )
             for batch in scanner.to_batches():
                 selected, kinds = select_batch(batch, level, manifest.get("source_max_strokes", manifest["max_strokes"]),
-                                               manifest["max_text"])
+                                               manifest["max_text"], all_units=all_units)
                 priorities = rng.random(len(selected))
                 for kind in np.unique(kinds):
                     limit = size if kind in ATOMIC else phrase_count
@@ -215,11 +234,12 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--max-strokes", type=int, default=768)
     parser.add_argument("--max-text", type=int, default=96)
+    parser.add_argument("--all-units", action="store_true", help="Include independent letters, digits and symbols")
     args = parser.parse_args()
     if not 2 <= args.max_strokes <= 65535 or not 1 <= args.max_text <= 255:
         parser.error("stroke or text length is outside the cache format range")
     paths = [path for source in args.inputs for path in (parquet_paths([source]) if source.is_dir() else [source])]
-    build_unit_cache(paths, args.vocab, args.out, args.max_strokes, args.max_text)
+    build_unit_cache(paths, args.vocab, args.out, args.max_strokes, args.max_text, all_units=args.all_units)
 
 
 if __name__ == "__main__":

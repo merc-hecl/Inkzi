@@ -39,10 +39,10 @@ def sampling_options(value):
 
 
 class ViewerHandler(BaseHTTPRequestHandler):
-    def __init__(self, *args, generate, writers, sampling, lock, **kwargs):
+    def __init__(self, *args, generate, writers, capabilities, lock, **kwargs):
         self.generate = generate
         self.writers = writers
-        self.sampling = sampling
+        self.capabilities = capabilities
         self.inference_lock = lock
         super().__init__(*args, **kwargs)
 
@@ -64,7 +64,7 @@ class ViewerHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path
         if path == "/api/options":
-            self.send_json(HTTPStatus.OK, {"writers": list(self.writers.values()), "sampling": self.sampling})
+            self.send_json(HTTPStatus.OK, self.capabilities)
             return
         asset = ASSETS.get(path)
         if asset is None:
@@ -101,7 +101,7 @@ class ViewerHandler(BaseHTTPRequestHandler):
         options = {"writer": writer} if writer is not None else {}
         try:
             if data.get("sampling") is not None:
-                if not self.sampling:
+                if not self.capabilities["sampling"]:
                     raise ValueError("当前模型不提供采样控制。")
                 options["sampling"] = sampling_options(data["sampling"])
             with self.inference_lock:
@@ -141,8 +141,12 @@ def main():
     if not callable(generate):
         raise TypeError("The adapter factory must return a callable that takes input text.")
     writers = {choice["id"]: choice for choice in getattr(generate, "writers", ())}
-    handler = partial(ViewerHandler, generate=generate, writers=writers,
-                      sampling=bool(getattr(generate, "sampling", False)), lock=Lock())
+    capabilities = {"writers": list(writers.values()), "sampling": bool(getattr(generate, "sampling", False))}
+    for field in ("text_characters", "writer_scope"):
+        value = getattr(generate, field, None)
+        if value is not None:
+            capabilities[field] = value
+    handler = partial(ViewerHandler, generate=generate, writers=writers, capabilities=capabilities, lock=Lock())
     with ThreadingHTTPServer(("127.0.0.1", args.port), handler) as server:
         print(f"Inkzi http://127.0.0.1:{server.server_port}/", flush=True)
         try:

@@ -64,9 +64,15 @@
             <label for="writer">书写者</label>
             <select id="writer" name="writer"><option value="">不指定</option></select>
           </div>
-          <div data-after="model" class="group-actions">
-            <button type="button" id="random-writer" hidden>随机书写者</button>
-            <button type="button" id="rewrite" disabled>重写整页</button>
+          <div data-after="model">
+            <details id="text-vocabulary" class="text-vocabulary" hidden>
+              <summary>支持字符（<span id="vocabulary-count"></span>）</summary>
+              <p id="vocabulary-characters" tabindex="0"></p>
+            </details>
+            <div class="group-actions">
+              <button type="button" id="random-writer" hidden>随机书写者</button>
+              <button type="button" id="rewrite" disabled>重写整页</button>
+            </div>
           </div>
         </div>
       </div>

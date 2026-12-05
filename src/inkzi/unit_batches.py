@@ -6,7 +6,7 @@ import torch
 
 from .datasets.text_conditions import TEXT_EOS
 from .datasets.token_cache import IGNORE
-from .datasets.unit_cache import KINDS, han_codepoints
+from .datasets.unit_cache import ATOMIC, KINDS, OTHER_CHARACTER, han_codepoints
 
 
 UNIT_BOUNDS = (48, 64, 96, 128, 192, 256, 384, 512, 640)
@@ -16,7 +16,7 @@ def group_units(cache, rng, english_repeats, max_strokes, max_text):
     rows = cache.rows
     categories = rows["kind"]
     if cache.manifest.get("atomic_only", False):
-        characters = np.flatnonzero(categories == 0)
+        characters = np.flatnonzero((categories == 0) | (categories == OTHER_CHARACTER))
         words = np.flatnonzero(categories == 1)
         return np.concatenate((characters, np.tile(words, english_repeats))).astype(np.int32)[:, None]
     english = (categories == 1) | (categories == 3)
@@ -110,8 +110,12 @@ class UnitBatches:
 
     def describe(self):
         primary = self.cache.rows["kind"][self.groups[:, 0]]
-        kinds = KINDS[:2] if self.cache.manifest.get("atomic_only", False) else KINDS
-        counts = Counter({key: int((primary == index).sum()) for index, key in enumerate(kinds)})
+        all_units = self.cache.manifest.get("all_units", False)
+        if self.cache.manifest.get("atomic_only", False):
+            kinds = ATOMIC if all_units else ATOMIC[:2]
+        else:
+            kinds = range(len(KINDS) if all_units else OTHER_CHARACTER)
+        counts = Counter({KINDS[index]: int((primary == index).sum()) for index in kinds})
         return {"sequences": len(self.groups), "sequences_by_kind": dict(counts),
                 "multi_unit_sequences": int((self.groups[:, 1:] >= 0).any(axis=1).sum()),
                 "original_units": int((self.groups >= 0).sum()), "target_tokens": int(self.lengths.sum()),

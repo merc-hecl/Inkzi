@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter
+from functools import lru_cache
 from hashlib import sha256
 from itertools import chain
 import json
@@ -17,17 +18,36 @@ from .curve_encoder import BASE_TOKENS, GRID, MAX_PHRASES, TOLERANCE, CurveEncod
 from .parquet import LABEL_COLUMNS, STROKES, coordinate_unit, decode_batch, parquet_paths, save_json, write_batches
 from .sampling import training_batches
 from .text_conditions import ASCII_WORD
-from .unit_cache import CHAR_PATTERN, unit_kind
+from .unit_cache import CHAR_PATTERN, atomic_label_mask, unit_kind
 
 
 SPANS = (1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 32, 48, 64, 96)
 KNOTS = np.linspace(0, 1, 9)
+UNIT_GROUPS = ("Han", "English word", "Latin letter", "Digit", "Other character")
 
 
 def stratum(row):
     kind = unit_kind(row["level"], row["label"])
     if kind == 0 or (kind == 1 and ASCII_WORD.fullmatch(row["label"])):
         return kind
+    return None
+
+
+@lru_cache(maxsize=16384)
+def character_group(label):
+    if pc.match_substring_regex(pa.scalar(label), CHAR_PATTERN).as_py():
+        return 0
+    if label.isascii() and label.isalpha():
+        return 2
+    return 3 if label.isdecimal() else 4
+
+
+def all_unit_stratum(row):
+    label, level = row["label"], row["level"]
+    if level == "character" and len(label) == 1 and not label.isspace():
+        return character_group(label)
+    if level == "word" and label and not any(char.isspace() for char in label):
+        return 1
     return None
 
 
@@ -62,9 +82,11 @@ def sample_windows(points, rng, moves):
 
 
 def cluster_curves(windows, rng, device):
+    if not windows:
+        raise ValueError("no usable curve windows in the selected training groups")
     each = min(40000, *map(len, windows))
-    if each * 2 < 96:
-        raise ValueError("not enough curve windows in both languages; sample more training rows")
+    if each * len(windows) < 96:
+        raise ValueError("not enough curve windows in the selected groups; sample more training rows")
     balanced = np.concatenate([np.asarray(group)[rng.choice(len(group), each, replace=False)] for group in windows])
     features = torch.from_numpy(balanced[:, 1:-1].reshape(len(balanced), -1).astype(np.float32)).to(device)
     centers = features[rng.choice(len(features), 96, replace=False)].clone()
@@ -86,22 +108,26 @@ def fit(paths, args):
     if device.type == "cpu":
         torch.set_num_threads(2)
     rng = np.random.default_rng(args.seed)
-    windows = [[], []]
-    moves = [Counter(), Counter()]
-    selected = [[], []]
+    all_units = getattr(args, "all_units", False)
+    names = UNIT_GROUPS if all_units else ("Han", "English")
+    classify = all_unit_stratum if all_units else stratum
+    windows = [[] for _ in names]
+    moves = [Counter() for _ in names]
+    selected = [[] for _ in names]
     samples = []
-    for table, unit in training_batches(paths, stratum, args.samples_per_language, args.seed):
+    for table, unit in training_batches(paths, classify, args.samples_per_language, args.seed):
         points, _, rows, strokes = decode_batch(table, unit)
         samples.append((points, rows, strokes))
         for row, item in enumerate(table.select(["id", "level", "label"]).to_pylist()):
-            kind = stratum(item)
+            kind = classify(item)
             selected[kind].append(item["id"])
             for index in range(rows[row], rows[row + 1]):
                 windows[kind].extend(sample_windows(points[strokes[index]:strokes[index + 1]], rng, moves[kind]))
-    curves, each = cluster_curves(windows, rng, device)
+    shape_groups = [group for group in windows if group] if all_units else windows
+    curves, each = cluster_curves(shape_groups, rng, device)
     totals = [count.total() for count in moves]
-    ranked = sorted(set(moves[0]) | set(moves[1]), key=lambda item: (
-        -sum(count[item] / total for count, total in zip(moves, totals, strict=True)), item,
+    ranked = sorted(set().union(*moves), key=lambda item: (
+        -sum(count[item] / total for count, total in zip(moves, totals, strict=True) if total), item,
     ))
     if len(ranked) < 640:
         raise ValueError("need at least 640 distinct movements; sample more training rows")
@@ -123,21 +149,26 @@ def fit(paths, args):
     save_json(args.out, config)
     save_json(args.out.with_suffix(".fit.json"), {
         "inputs": [str(path) for path in paths], "seed": args.seed, "training_sample_ids": selected,
-        "sample_limit_per_language": args.samples_per_language, "shape_windows_per_language": each,
+        **({"groups": names, "sample_limit_per_group": args.samples_per_language,
+            "shape_windows_per_group": each, "available_shape_windows": list(map(len, windows))}
+           if all_units else {"sample_limit_per_language": args.samples_per_language,
+                              "shape_windows_per_language": each}),
         "encoder_sha256": sha256(args.encoder.read_bytes()).hexdigest(),
     })
-    print(f"{args.out}: {len(selected[0]):,} Han, {len(selected[1]):,} English, "
-          f"{BASE_TOKENS + len(config['phrases']):,} curve tokens before controls")
+    counts = ", ".join(f"{len(ids):,} {name}" for name, ids in zip(names, selected, strict=True))
+    print(f"{args.out}: {counts}, {BASE_TOKENS + len(config['phrases']):,} curve tokens before controls")
 
 
-def encoded_batches(path, encoder, fingerprint, batch_size):
+def encoded_batches(path, encoder, fingerprint, batch_size, *, all_units=False):
     with pq.ParquetFile(path) as parquet:
         require_normalized(parquet, path)
         unit = coordinate_unit(parquet)
         for batch in parquet.iter_batches(batch_size=batch_size, columns=[*LABEL_COLUMNS, *STROKES]):
             labels = batch["label"]
-            characters = pc.and_(pc.equal(batch["level"], "character"), pc.match_substring_regex(labels, CHAR_PATTERN))
-            words = pc.and_(pc.equal(batch["level"], "word"), pc.match_substring_regex(labels, r"^[A-Za-z]+$"))
+            character_labels = atomic_label_mask(labels, "character") if all_units else pc.match_substring_regex(labels, CHAR_PATTERN)
+            word_labels = atomic_label_mask(labels, "word") if all_units else pc.match_substring_regex(labels, r"^[A-Za-z]+$")
+            characters = pc.and_(pc.equal(batch["level"], "character"), character_labels)
+            words = pc.and_(pc.equal(batch["level"], "word"), word_labels)
             selected = batch.filter(pc.or_(characters, words))
             if not len(selected):
                 continue
@@ -162,10 +193,10 @@ def encode(paths, args):
         destination = args.out / path.name
         if destination.resolve() == path:
             raise ValueError("the encoded output must differ from the normalized input")
-        batches = encoded_batches(path, encoder, fingerprint, args.batch_size)
+        batches = encoded_batches(path, encoder, fingerprint, args.batch_size, all_units=getattr(args, "all_units", False))
         first = next(batches, None)
         if first is None:
-            print(f"{path.name}: no eligible single Han characters or ASCII words")
+            print(f"{path.name}: no eligible atomic trajectories")
             continue
         write_batches(destination, chain((first,), batches))
         count = pq.ParquetFile(destination).metadata.num_rows
@@ -182,14 +213,15 @@ def main():
     build.add_argument("--out", type=Path, required=True)
     build.add_argument("--cxx", default="g++")
     fitting = commands.add_parser("fit", help="Fit curve shapes, movements and phrases from training rows")
-    encoding = commands.add_parser("encode", help="Write curve-token Parquet for Han characters and ASCII words")
+    encoding = commands.add_parser("encode", help="Write curve-token Parquet for single characters and words")
     for command in (fitting, encoding):
         command.add_argument("inputs", nargs="+", type=Path)
         command.add_argument("--encoder", type=Path, required=True)
         command.add_argument("--dll-dir", type=Path)
         command.add_argument("--threads", type=int, default=4)
+        command.add_argument("--all-units", action="store_true", help="Include independent letters, digits and symbols")
         command.add_argument("--out", type=Path, required=True)
-    fitting.add_argument("--samples-per-language", type=int, default=2000)
+    fitting.add_argument("--samples-per-language", "--samples-per-group", type=int, default=2000)
     fitting.add_argument("--seed", type=int, default=871)
     fitting.add_argument("--device", default="cpu")
     encoding.add_argument("--vocab", type=Path, required=True)

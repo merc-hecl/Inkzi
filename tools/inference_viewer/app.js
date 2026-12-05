@@ -27,6 +27,7 @@ const storageKey = "inkzi.viewer.v1";
 
 let settings = settingsFrom();
 let writerPreference = "";
+let writerScope = "";
 let available = { writers: [], sampling: false };
 let sections = [];
 let items = [];
@@ -49,7 +50,7 @@ function message(text = "", isError = false) {
 
 function save() {
   try {
-    const state = { format: "inkzi-settings", version: 1, writer: writerPreference, settings };
+    const state = { format: "inkzi-settings", version: 1, writer: writerPreference, writerScope, settings };
     localStorage.setItem(storageKey, JSON.stringify(state));
   } catch { /* The settings remain usable in memory. */ }
 }
@@ -59,6 +60,7 @@ try {
   if (stored?.format === "inkzi-settings" && stored.version === 1) {
     settings = settingsFrom(stored.settings);
     writerPreference = typeof stored.writer === "string" ? stored.writer : "";
+    writerScope = typeof stored.writerScope === "string" ? stored.writerScope : "";
   }
 } catch { /* A fresh session uses the default settings. */ }
 
@@ -68,6 +70,15 @@ async function loadCapabilities() {
     if (!response.ok) throw new Error("无法读取当前模型的设置。");
     const data = await response.json();
     available = { writers: data.writers ?? [], sampling: data.sampling === true };
+    const scope = data.writer_scope ?? "";
+    if (scope !== writerScope) writerPreference = "";
+    writerScope = scope;
+    if (data.text_characters) {
+      const characters = Array.from(data.text_characters);
+      element("vocabulary-count").textContent = characters.length.toLocaleString("zh-CN");
+      element("vocabulary-characters").textContent = characters.join(" ");
+      element("text-vocabulary").hidden = false;
+    }
     const groups = new Map();
     for (const choice of available.writers) {
       let parent = writer;

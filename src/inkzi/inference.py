@@ -35,7 +35,7 @@ class InkGenerator:
     def validate_prompt(self, label):
         limit = self.model.config.max_text - 1
         if len(label) > limit:
-            raise ValueError(f"单个书写单元超过模型的输入长度上限（{limit} 个字符）。")
+            raise ValueError(f"单次输入超过模型的长度上限（{limit} 个字符）。")
         self.text_vocab.encode(label)
 
     @torch.inference_mode()
@@ -108,7 +108,7 @@ def load_run(run, *, epoch=None, device="cpu", repo_root=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("text", nargs="+", help="One Han character or English word per argument")
+    parser.add_argument("text", nargs="+", help="One text condition per argument. Quote multi-word prompts.")
     parser.add_argument("--run", type=Path, required=True)
     parser.add_argument("--epoch", type=int)
     parser.add_argument("--device", default="cpu")

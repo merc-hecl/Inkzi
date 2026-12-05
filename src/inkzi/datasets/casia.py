@@ -27,6 +27,35 @@ def decode_gb_label(raw):
     return label
 
 
+def pot_records(stream, source):
+    """Read labeled stroke boundaries from a plain or archived POT stream."""
+    while header := stream.read(POT_HEADER.size):
+        offset = stream.tell() - len(header)
+        location = f"{source} at byte {offset}"
+        if len(header) != POT_HEADER.size:
+            raise ValueError(f"{location}: truncated POT header")
+        size, tag, count = POT_HEADER.unpack(header)
+        byte_count = size - POT_HEADER.size
+        if byte_count < 12 or byte_count % 4 or not count:
+            raise ValueError(f"{location}: invalid POT record size or stroke count")
+        data = stream.read(byte_count)
+        if len(data) != byte_count:
+            raise ValueError(f"{location}: truncated POT coordinates")
+        try:
+            label = decode_gb_label(tag.to_bytes(2, "big"))
+        except (OverflowError, ValueError) as error:
+            raise ValueError(f"{location}: invalid POT label 0x{tag:08X}") from error
+
+        points = np.frombuffer(data, dtype="<i2").reshape(-1, 2)
+        ends = np.flatnonzero(points[:-1, 0] == -1)
+        starts = np.r_[0, ends[:-1] + 1]
+        if (not (points[-1] == (-1, -1)).all() or len(ends) != count
+                or ends[-1] != len(points) - 2 or (points[ends, 1] != 0).any()
+                or (ends <= starts).any()):
+            raise ValueError(f"{location}: invalid POT stroke or character terminators")
+        yield offset, label, [points[start:end] for start, end in zip(starts, ends)]
+
+
 def read_pot(path):
     """Yield labeled character trajectories from one writer's official POT file."""
     path = Path(path)
@@ -39,33 +68,7 @@ def read_pot(path):
     split = split.lower()
     assigned_split = writer_split(identity, split)
     with path.open("rb") as stream:
-        index = 0
-        while header := stream.read(POT_HEADER.size):
-            offset = stream.tell() - len(header)
-            location = f"{path} at byte {offset}"
-            if len(header) != POT_HEADER.size:
-                raise ValueError(f"{location}: truncated POT header")
-            size, tag, count = POT_HEADER.unpack(header)
-            byte_count = size - POT_HEADER.size
-            if byte_count < 12 or byte_count % 4 or not count:
-                raise ValueError(f"{location}: invalid POT record size or stroke count")
-            data = stream.read(byte_count)
-            if len(data) != byte_count:
-                raise ValueError(f"{location}: truncated POT coordinates")
-            try:
-                label = decode_gb_label(tag.to_bytes(2, "big"))
-            except (OverflowError, ValueError) as error:
-                raise ValueError(f"{location}: invalid POT label 0x{tag:08X}") from error
-
-            points = np.frombuffer(data, dtype="<i2").reshape(-1, 2)
-            ends = np.flatnonzero(points[:-1, 0] == -1)
-            starts = np.r_[0, ends[:-1] + 1]
-            if (not (points[-1] == (-1, -1)).all() or len(ends) != count
-                    or ends[-1] != len(points) - 2 or (points[ends, 1] != 0).any()
-                    or (ends <= starts).any()):
-                raise ValueError(f"{location}: invalid POT stroke or character terminators")
-
-            index += 1
+        for index, (offset, label, strokes) in enumerate(pot_records(stream, path), 1):
             yield {
                 "id": f"casia/{version}/writer_{writer}/sample_{index:04d}",
                 "source": f"CASIA-OLHWDB{version}",
@@ -77,7 +80,7 @@ def read_pot(path):
                 "split": assigned_split,
                 "raw_file": f"{path.parent.name}/{path.name}",
                 "byte_offset": offset,
-                "strokes": [points[start:end] for start, end in zip(starts, ends)],
+                "strokes": strokes,
             }
 
 

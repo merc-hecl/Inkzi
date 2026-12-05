@@ -16,6 +16,7 @@ CASIA_FIELDS = [(name, pa.string()) for name in (
 )] + [("byte_offset", pa.int64())]
 RAW_SCHEMAS = {
     "pot": pa.schema(CASIA_FIELDS),
+    "external": pa.schema(CASIA_FIELDS + [("collection", pa.string())]),
     "wptt": pa.schema(CASIA_FIELDS + [("page_id", pa.int64()), ("line_id", pa.int64()),
                                       ("stroke_indices", pa.list_(pa.int64()))]),
     "deepwriting": pa.schema([(name, pa.string()) for name in (

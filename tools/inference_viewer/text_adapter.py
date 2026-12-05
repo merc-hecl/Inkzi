@@ -1,5 +1,6 @@
 """Turn generated stroke tokens into the viewer's ordered writing items."""
 
+from hashlib import sha256
 import math
 import re
 
@@ -27,22 +28,31 @@ def format_ink(label, paths, kind):
     height = 0.82 if kind == "han" else 0.65
     width = x_max - x_min
     scale = height / max(y_max - y_min, 0.26, width / (2.0 if kind == "han" else 12.0))
+    baseline = y_max
+    if kind == "character":
+        # The codec already places digits and marks relative to the writing line.
+        baseline = 0.0
+        scale = min(scale, 1.0)
     advance = max(0.8 if kind == "han" else 0.34, width * scale + 0.20)
     left = (advance - width * scale) / 2
     formatted = [
-        [[round((float(x) - x_min) * scale + left, 5), round((float(y) - y_max) * scale, 5)]
+        [[round((float(x) - x_min) * scale + left, 5), round((float(y) - baseline) * scale, 5)]
          for x, y in path]
         for path in paths
     ]
     return {"kind": "ink", "text": label, "strokes": formatted, "advance": round(advance, 5)}
 
 
-def build_text_generator(vocabulary, writer_ids, generate_batch, validate_prompt, device, *, literal_fallback=False):
+def build_text_generator(vocabulary, writer_ids, generate_batch, validate_prompt, device, *,
+                         literal_fallback=False, whole_segment=False):
     writer_names = {str(index + 1): name for name, index in writer_ids.items()}
 
     def generate_text(text, *, writer=None, sampling=None):
         name = writer_names[writer] if writer is not None else None
-        items = [(match.lastgroup, match.group()) for match in INPUT.finditer(text)]
+        if whole_segment:
+            items = [("segment", text.strip())]
+        else:
+            items = [(match.lastgroup, match.group()) for match in INPUT.finditer(text)]
         prompts = [(kind, label) for kind, label in items if kind not in LAYOUT_KINDS]
         if not prompts:
             raise ValueError("请输入要生成的文字。")
@@ -84,5 +94,7 @@ def build_text_generator(vocabulary, writer_ids, generate_batch, validate_prompt
         {"id": writer, "label": writer, "group": WRITER_GROUPS.get(name.split(":", 1)[0], "")}
         for writer, name in writer_names.items()
     ]
+    ordered_writers = sorted(writer_ids, key=writer_ids.get)
+    generate_text.writer_scope = sha256("\0".join(ordered_writers).encode("utf-8")).hexdigest()
     generate_text.sampling = True
     return generate_text

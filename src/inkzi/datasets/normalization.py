@@ -145,7 +145,7 @@ def rows_with_ink(table, unit):
         yield row, ink, stops[1:-1] - stops[0]
 
 
-def normalized_table(table, source_unit, profile):
+def normalized_table(table, source_unit, profile, *, transform_row=transform):
     points, lens, strokes, offsets = decode_batch(table, source_unit)
     starts = offsets[strokes[:-1]]
     lows = np.minimum.reduceat(points, starts, axis=0)
@@ -157,7 +157,7 @@ def normalized_table(table, source_unit, profile):
     for i, row in enumerate(table.select(names).to_pylist()):
         sample = points[starts[i]:offsets[strokes[i + 1]]]
         metric = measure(row, sample, lows[i], highs[i])
-        transforms.append(transform(profile, row["writer"], metric))
+        transforms.append(transform_row(profile, row["writer"], metric))
     affine = np.asarray(transforms)
     lengths = np.diff(offsets[strokes])
     points -= np.repeat(affine[:, :2], lengths, axis=0)
@@ -196,13 +196,14 @@ def fit_from_parquet(paths, samples_per_writer, seed, variant):
     return profile
 
 
-def export_normalized(source, out, profile):
+def export_normalized(source, out, profile, *, transform_row=transform):
     with pq.ParquetFile(source) as input_file:
         if "norm_scale" in input_file.schema_arrow.names:
             raise ValueError(f"normalization expects raw coordinates: {source}")
         unit = coordinate_unit(input_file)
         batches = input_file.iter_batches(batch_size=512)
-        write_batches(out, (normalized_table(pa.Table.from_batches([batch]), unit, profile) for batch in batches))
+        write_batches(out, (normalized_table(pa.Table.from_batches([batch]), unit, profile, transform_row=transform_row)
+                            for batch in batches))
         return input_file.metadata.num_rows
 
 

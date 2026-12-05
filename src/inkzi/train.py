@@ -19,16 +19,9 @@ from .datasets.token_cache import IGNORE, Vocabulary
 from .datasets.unit_cache import UnitCache
 from .inference import RUN_FORMAT, load_run
 from .model import InkConfig, InkModel
+from .sampling_plan import fingerprint, load_sampling_groups
 from .training import optimizers_for, save_checkpoint, save_state
 from .unit_batches import UnitBatches, group_units
-
-
-def fingerprint(path):
-    digest = sha256()
-    with path.open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def text_conditions(args, text_vocab, han_points):
@@ -68,7 +61,6 @@ def train(args):
         torch.set_num_threads(2)
     torch.set_float32_matmul_precision("high")
     torch.manual_seed(args.seed)
-    bf16 = device.type == "cuda" and torch.cuda.is_bf16_supported()
     raw_vocabulary = args.vocab.read_bytes()
     vocabulary = Vocabulary(raw_vocabulary)
     if vocabulary.direct is None:
@@ -87,19 +79,34 @@ def train(args):
         text_conditions_sha256=conditions_digest,
     )
     rng = np.random.default_rng(args.seed)
-    data = UnitBatches(text_cache, group_units(text_cache, rng, args.english_repeats,
-                                             config.max_strokes, config.max_text))
-    if data.text_lengths.max() > config.max_text or data.lengths.max() > config.max_strokes:
-        raise ValueError("an atomic sample exceeds the configured text or decoder context")
-    steps_per_epoch = len(data.schedule(rng, args.update_tokens))
-    total_steps = args.epochs * steps_per_epoch
-    exposure = data.describe()
+    sampling_plan = getattr(args, "sampling_plan", None)
+    groups = (load_sampling_groups(sampling_plan, args.cache, len(text_cache.rows)) if sampling_plan else
+              group_units(text_cache, rng, args.english_repeats, config.max_strokes, config.max_text))
+    data = UnitBatches(text_cache, groups)
     model = InkModel(config, vocabulary, forest)
     if initial:
         if (initial.vocabulary.digest != vocabulary.digest or initial.model.config != config
                 or list(initial.writer_ids) != names):
             raise ValueError("initial weights require matching model, codebooks and writer IDs")
         model.load_state_dict(initial.model.state_dict())
+    fit(args, model, data, vocabulary, raw_vocabulary, raw_conditions, names)
+
+
+def fit(args, model, data, vocabulary, raw_vocabulary, raw_conditions, names, *, experiment=None, epoch_batches=None):
+    """Fit a prepared model and token batches using the standard checkpoint format."""
+    config = model.config
+    if data.text_lengths.max() > config.max_text or data.lengths.max() > config.max_strokes:
+        raise ValueError("a training sample exceeds the configured text or decoder context")
+    device = torch.device(args.device)
+    bf16 = device.type == "cuda" and torch.cuda.is_bf16_supported()
+    steps_per_epoch = len(data.schedule(np.random.default_rng(args.seed), args.update_tokens))
+    total_steps = args.epochs * steps_per_epoch
+    exposure = data.describe()
+    batches_by_epoch = [data] * args.epochs if epoch_batches is None else epoch_batches
+    if len(batches_by_epoch) != args.epochs or any(
+            batch.lengths.sum() != exposure["target_tokens"] or batch.lengths.max() > config.max_strokes
+            or batch.text_lengths.max() > config.max_text for batch in batches_by_epoch):
+        raise ValueError("epoch batches must fit the configured context and keep the same target budget")
     model.to(device).train()
     optimizers = optimizers_for(model, args.optimizer, args.lr)
     rates = [[group["lr"] for group in optimizer.param_groups] for optimizer in optimizers]
@@ -112,6 +119,10 @@ def train(args):
     settings = {key: getattr(args, key) for key in (
         "epochs", "english_repeats", "update_tokens", "microbatch_tokens", "optimizer", "lr", "warmup", "seed"
     )}
+    sampling_plan = getattr(args, "sampling_plan", None)
+    if sampling_plan:
+        del settings["english_repeats"]
+        settings["sampling_plan"] = {"path": str(sampling_plan.resolve()), "sha256": fingerprint(sampling_plan)}
     manifest = {
         "format": RUN_FORMAT, "model": asdict(config),
         **{key: {"file": filename, "sha256": sha256(raw).hexdigest()} for key, (filename, raw) in assets.items()},
@@ -121,6 +132,8 @@ def train(args):
         "initial_run_sha256": fingerprint(args.init_from / "complete.json") if args.init_from else None,
         "device": str(device), "bf16": bf16, "per_epoch": exposure, "epoch_steps": [steps_per_epoch] * args.epochs,
     }
+    if experiment is not None:
+        manifest["experiment"] = experiment
     manifest_path, main_log = out / "manifest.json", out / "metrics.jsonl"
     recovery, complete = out / "resume.pt", out / "complete.json"
     if args.resume:
@@ -160,20 +173,22 @@ def train(args):
     with main_log.open("a", encoding="utf-8", buffering=1) as log:
         if args.resume:
             log.write(json.dumps({"resumed_from_step": finished}) + "\n")
-        for epoch in range(1, args.epochs + 1):
+        for epoch, epoch_data in enumerate(batches_by_epoch, 1):
             epoch_rng = np.random.default_rng(np.random.SeedSequence([args.seed, epoch]))
-            schedule = data.schedule(epoch_rng, args.update_tokens)
-            anonymous = epoch_rng.random(len(data.groups), dtype=np.float32) < .2
+            schedule = epoch_data.schedule(epoch_rng, args.update_tokens)
+            if len(schedule) != steps_per_epoch:
+                raise ValueError("epoch batches must keep the same number of optimizer updates")
+            anonymous = epoch_rng.random(len(epoch_data.groups), dtype=np.float32) < .2
             running_loss = torch.zeros((), device=device)
             running_tokens = 0
             for inner, batch in enumerate(schedule, 1):
                 step = (epoch - 1) * steps_per_epoch + inner
                 if step <= finished:
                     continue
-                rows = max(1, args.microbatch_tokens // int(data.lengths[batch].max()))
+                rows = max(1, args.microbatch_tokens // int(epoch_data.lengths[batch].max()))
                 while True:
                     try:
-                        loss, count = train_update(model, data, batch, rows, vocabulary, device, bf16, anonymous)
+                        loss, count = train_update(model, epoch_data, batch, rows, vocabulary, device, bf16, anonymous)
                         break
                     except torch.cuda.OutOfMemoryError:
                         if min(rows, len(batch)) <= 1:
@@ -235,7 +250,9 @@ def main(argv=None):
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--epochs", type=int, default=3)
-    parser.add_argument("--english-repeats", type=int, default=55)
+    sampling = parser.add_mutually_exclusive_group()
+    sampling.add_argument("--english-repeats", type=int, default=55)
+    sampling.add_argument("--sampling-plan", type=Path, help="Saved exposure counts for every packed training row")
     parser.add_argument("--width", type=int, default=96)
     parser.add_argument("--layers", type=int, default=5)
     parser.add_argument("--heads", type=int, default=3)

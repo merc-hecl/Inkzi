@@ -365,6 +365,18 @@ input[type="range"] { accent-color: var(--accent); }
 .setting.color input { height: 27px; padding: 2px; border: 1px solid var(--border); border-radius: 4px; background: #fff; }
 .setting.range { grid-template-columns: minmax(0, 1fr) minmax(78px, 1fr) 23px; }
 .setting output { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.text-vocabulary { font-size: .81rem; }
+.text-vocabulary summary { cursor: pointer; padding: 4px 0; }
+.text-vocabulary p {
+  max-height: 8rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 5px 7px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  line-height: 1.65;
+  scrollbar-width: thin;
+}
 .group-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .group-actions button { flex: 1 0 auto; min-height: 33px; padding-inline: 6px; font-size: .79rem; }
 
