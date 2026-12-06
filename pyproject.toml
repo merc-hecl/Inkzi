@@ -2,11 +2,14 @@
 name = "inkzi"
 version = "0.1.0"
 description = "Research on online handwriting generation for Chinese, English, and mixed text"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+readme = "README.md"
 dependencies = ["torch>=2.4", "numpy", "matplotlib", "pyarrow"]
 
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
