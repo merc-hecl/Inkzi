@@ -1,6 +1,6 @@
 # Experiment archives
 
-[Overview](README.md) · [Training](training.md) · [Viewer](inference-viewer.md) · [Model and data licenses](model-weights.md)
+[Overview](README.md) · [Training](training.md) · [Viewer](inference-viewer.md) · [Model and data licenses](model-weights.md) · [Build a release](release.md)
 
 The research journal, `progess.md`, records experiment questions, comparisons, and handwriting samples. The table lists local directories and entry points by experiment start date. Git ignores `out/`. Raw data lives in `data/raw/`, and sample images live in `docs/samples/`.
 

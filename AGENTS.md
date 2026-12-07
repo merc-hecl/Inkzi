@@ -22,6 +22,10 @@
 - For legibility and naturalness, inspect same-prompt generated trajectories and real handwriting references. Check starts, turns, joins, and endings, and replay pen order when it helps. Use Windows handwriting recognition to track batches and find cases to inspect. Report its scores as recognition results and disclose how samples or candidates were selected.
 - For training-only requests, verify the recorded progress and saved weights within the requested scope. Add review pages or other optional artifacts when they help answer the question or the user requests them.
 
+## Model releases
+
+- Use `YYYY-MM-DD` model versions. Package `model-YYYY-MM-DD.zip`, `model-base-YYYY-MM-DD.zip`, and the source code together with the [local release workflow](docs/en/release.md).
+
 ## Experiment archives
 
 - Use each experiment's start date in Beijing time. Under `out/YYYY-MM-DD/`, give each experiment its own directory for configuration, training logs, weights, evaluation results, and samples.

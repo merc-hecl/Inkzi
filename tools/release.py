@@ -1,0 +1,116 @@
+"""Build a local Inkzi release with two model archives and a source archive."""
+
+import argparse
+from datetime import date
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+
+REPO = Path(__file__).resolve().parents[1]
+SOURCE_PATHS = (
+    ".gitignore", ".python-version", "AGENTS.md", "LICENSE", "README.md", "progess.md",
+    "pyproject.toml", "uv.lock", "docs", "src", "tools",
+)
+
+
+def release_date(value):
+    try:
+        if date.fromisoformat(value).isoformat() == value:
+            return value
+    except ValueError:
+        pass
+    raise argparse.ArgumentTypeError("Use a valid date in YYYY-MM-DD format.")
+
+
+def write_archive(output, members):
+    with ZipFile(output, "w") as archive:
+        for name, data in sorted(members.items()):
+            archive.writestr(ZipInfo(f"{output.stem}/{name}"), data, compress_type=ZIP_DEFLATED)
+
+
+def package_model(model_run, output):
+    original_manifest = (model_run / "manifest.json").read_bytes()
+    manifest = json.loads(original_manifest)
+    complete = json.loads((model_run / "complete.json").read_bytes())
+    epoch = complete["epoch"]
+    if (manifest.get("format") != "inkzi-run-v1" or not complete["epoch_end"]
+            or not 1 <= epoch <= len(manifest["epoch_steps"])
+            or sha256(original_manifest).hexdigest() != complete["manifest_sha256"]):
+        raise ValueError(f"Invalid completed model run: {model_run}")
+
+    checkpoint = {"file": f"epoch-{epoch}.pt", "sha256": complete["checkpoint_sha256"]}
+    members = {}
+    for entry in (manifest["codec"], manifest["text_condition"], manifest["writers"], checkpoint):
+        name = entry["file"]
+        if Path(name).name != name or name in ("", ".", ".."):
+            raise ValueError(f"Expected an artifact filename in {model_run}: {name}")
+        data = (model_run / name).read_bytes()
+        if sha256(data).hexdigest() != entry["sha256"]:
+            raise ValueError(f"Artifact checksum does not match: {model_run / name}")
+        members[name] = data
+
+    manifest.pop("training_cache", None)
+    settings = manifest["settings"]
+    settings.pop("base", None)
+    if "sampling_plan" in settings:
+        settings["sampling_plan"].pop("path", None)
+    members["manifest.json"] = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
+    complete["manifest_sha256"] = sha256(members["manifest.json"]).hexdigest()
+    members["complete.json"] = (json.dumps(complete, indent=2) + "\n").encode("utf-8")
+    members["MODEL-NOTICE.md"] = (REPO / "docs/model-weights.md").read_bytes()
+
+    write_archive(output, members)
+    return complete["checkpoint_sha256"], settings.get("base_checkpoint_sha256")
+
+
+def package_source(output):
+    listed = subprocess.check_output(
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", *SOURCE_PATHS],
+        cwd=REPO,
+    ).decode("utf-8")
+    members = {name: (REPO / name).read_bytes() for name in set(listed.split("\0")) if (REPO / name).is_file()}
+    write_archive(output, members)
+
+
+def build_release(version, base_run, model_run):
+    destination = REPO / "out" / version / "release"
+    destination.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=destination) as folder:
+        working = Path(folder)
+        base = working / f"model-base-{version}.zip"
+        model = working / f"model-{version}.zip"
+        source = working / f"inkzi-source-{version}.zip"
+        base_hash, _ = package_model(base_run, base)
+        model_hash, model_parent = package_model(model_run, model)
+        if base_hash == model_hash:
+            raise ValueError("The base and default model weights are identical.")
+        if model_parent and model_parent != base_hash:
+            raise ValueError("The default model records a different base checkpoint.")
+        package_source(source)
+
+        checksums = working / "SHA256SUMS.txt"
+        archives = (model, base, source)
+        lines = [f"{sha256(path.read_bytes()).hexdigest()}  {path.name}" for path in archives]
+        checksums.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+        return [path.replace(destination / path.name) for path in (*archives, checksums)]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("version", type=release_date, help="Release version in YYYY-MM-DD format.")
+    parser.add_argument("--base-run", type=Path, required=True, help="Completed base model directory.")
+    parser.add_argument("--model-run", type=Path, required=True, help="Completed directory for the default model.")
+    args = parser.parse_args()
+    try:
+        for artifact in build_release(args.version, args.base_run, args.model_run):
+            print(artifact)
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"{error}\n")
+
+
+if __name__ == "__main__":
+    main()

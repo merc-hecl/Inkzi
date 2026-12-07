@@ -4,6 +4,13 @@
 
 The model weights follow the licenses and terms of the training datasets and are for non-commercial research only.
 
+## Models
+
+- The base model trains on isolated character trajectories from CASIA-OLHWDB and whole-word trajectories from DeepWriting Extended.
+- The default model adds the standard-glyph writer `1312` to the base model through fine-tuning. The web viewer loads this model by default.
+
+Model versions use `YYYY-MM-DD`.
+
 ## Data sources
 
 | Source | Use | License or terms |

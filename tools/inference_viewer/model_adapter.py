@@ -7,7 +7,7 @@ from text_adapter import build_text_generator
 
 
 REPO = Path(__file__).resolve().parents[2]
-DEFAULT_RUN = REPO / "out/2026-12-05/inkzi-full-unit-8x128-seed0/run"
+DEFAULT_RUN = REPO / "out/2026-12-05/inkzi-standard-writer-vector-8x128-seed0/run"
 
 
 def load(archive_dir=None, device="cpu", mode="units", epoch=None):

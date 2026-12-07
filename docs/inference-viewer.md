@@ -6,6 +6,8 @@
 uv run --no-sync python tools/inference_viewer/serve.py --option "archive_dir=RUN"
 ```
 
+省略 `archive_dir` 时，服务加载本地的正式模型。在「模型」中选择书写者 `1312` 可生成标准字形。 [模型说明](model-weights.md#模型)
+
 ## 操作
 
 在纸面输入或粘贴文字，按 Enter 生成笔迹。按 Shift+Enter 在草稿中换行。草稿为空时，按 Enter 移到下一行行首，按方向键移笔。纸面底部可暂停、重播和拖动进度。 [Inkzi 笔迹预览](http://127.0.0.1:8765/)

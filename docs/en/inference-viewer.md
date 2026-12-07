@@ -8,6 +8,8 @@ After installing the dependencies, start the viewer from the repository root. Re
 uv run --no-sync python tools/inference_viewer/serve.py --option "archive_dir=RUN"
 ```
 
+Omit `archive_dir` to load the local default model. In the model settings, choose writer `1312` to generate standard glyphs. [Model descriptions](model-weights.md#models)
+
 ## Use the viewer
 
 Type or paste text on the page. Press Enter to generate handwriting or Shift+Enter to add a line break to the draft. If the draft is empty, Enter moves the pen to the start of the next line and the arrow keys move the pen. Use the controls at the bottom to pause or replay. Drag the slider to move through the recording. [Open the viewer](http://127.0.0.1:8765/)
