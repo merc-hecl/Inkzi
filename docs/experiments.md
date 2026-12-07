@@ -27,7 +27,7 @@
 
 以下是旧实验的运行记录。复跑时使用对应的本地实验代码、数据与词表。当前正式入口见 [训练流程](training.md)。
 
-复查某个训练检查点时，命令行传 `--epoch N`，网页预览传 `--option epoch=N`。加载历史全递归 IDS 模型时，网页预览使用 `--adapter recursive_ids:load`。
+加载历史全递归 IDS 模型时，网页预览使用 `--adapter recursive_ids:load`。
 
 ### 单元实验复跑
 

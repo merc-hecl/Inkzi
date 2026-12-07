@@ -20,7 +20,7 @@ cd Inkzi
 uv sync --locked
 ```
 
-- `--run` takes a model directory. Replace `RUN` with the path to a directory containing `manifest.json`, the model weights, and the accompanying vocabularies. [Training guide](training.md)
+- `--run` takes a model directory. Replace `RUN` with the path to a directory containing `model.pt`, `manifest.json`, and the accompanying vocabularies. [Training guide](training.md)
 - `--out` takes an output file. PNG and SVG files render the handwriting on one line in input order. JSON records the stroke coordinates and generation status. Omit `--out` to write JSON to standard output.
 
 Both options accept absolute paths or paths relative to the current directory. Quote paths that contain spaces. The output file's parent directory must exist.

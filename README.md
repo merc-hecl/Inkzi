@@ -18,7 +18,7 @@ cd Inkzi
 uv sync --locked
 ```
 
-- `--run` 指定模型目录。将 `RUN` 换成包含 `manifest.json`、模型权重和配套词表的目录。 [训练流程](docs/training.md)
+- `--run` 指定模型目录。将 `RUN` 换成包含 `model.pt`、`manifest.json` 和配套词表的目录。 [训练流程](docs/training.md)
 - `--out` 指定输出文件。`.png` 和 `.svg` 将笔迹按输入顺序排成一行，`.json` 保存笔画坐标和生成状态。省略 `--out` 时，JSON 输出到终端。
 
 两个参数都支持绝对路径和相对于当前目录的路径。给含空格的路径加引号。输出文件的上级目录需已存在。

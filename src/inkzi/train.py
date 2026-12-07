@@ -212,7 +212,8 @@ def fit(args, model, data, vocabulary, raw_vocabulary, raw_conditions, names, *,
                 if end:
                     if consumed != epoch * exposure["target_tokens"]:
                         raise RuntimeError("the samples consumed differ from the epoch schedule")
-                    save_checkpoint(out / f"epoch-{epoch}.pt", model, config, step, vocabulary.digest)
+                    if epoch < args.epochs:
+                        save_checkpoint(out / f"epoch-{epoch}.pt", model, config, step, vocabulary.digest)
                 if step == finished + 1 or step % 100 == 0 or end or snapshot:
                     info = {
                         "step": step, "epoch": epoch, "epoch_step": inner, "epoch_end": end, "target_tokens": consumed,
@@ -229,7 +230,8 @@ def fit(args, model, data, vocabulary, raw_vocabulary, raw_conditions, names, *,
                         "manifest_sha256": manifest_digest, "progress": info, "cpu_rng": torch.random.get_rng_state(),
                         "cuda_rng": torch.cuda.get_rng_state(device) if device.type == "cuda" else None,
                     })
-    final = out / f"epoch-{args.epochs}.pt"
+    final = out / "model.pt"
+    save_checkpoint(final, model, config, info["step"], vocabulary.digest)
     save_json(complete, {**info, "checkpoint_sha256": fingerprint(final), "manifest_sha256": manifest_digest})
     print(f"complete: {final} after {consumed:,} targets", flush=True)
 

@@ -67,7 +67,7 @@ uv run python -m inkzi.train --cache UNIT_CACHE --vocab CODEC/direct-curve.json 
 
 The sampling plan uses each Chinese character trajectory once per epoch. All other writing units together appear the same number of times. The `--word-exposures` option sets how many of those occurrences are whole words. Other isolated characters fill the remaining places. If you change the training data, choose a word exposure count that includes every trajectory at least once per epoch. Use the plan with the same training cache and row indices.
 
-Set `RUN` to a new directory under `out/YYYY-MM-DD/`. Training saves model weights, the curve vocabulary, text conditions, and the writer table. It records progress in `metrics.jsonl`. Once training finishes, the command line and web viewer can load the same model directory. [Run the model](README.md#quick-start)
+Set `RUN` to a new directory under `out/YYYY-MM-DD/`. Training records progress in `metrics.jsonl` and writes `model.pt` when it finishes. The command line and web viewer load the weights, curve vocabulary, text conditions, and writer table from `RUN`. [Run the model](README.md#quick-start)
 
 Use `--init-from RUN` to load initial weights. The curve vocabulary, text conditions, writer IDs, and model configuration must match.
 

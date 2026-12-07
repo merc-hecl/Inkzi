@@ -27,7 +27,7 @@ Reusable code for data, vocabularies, models, and inference lives in `src/inkzi/
 
 Use these commands with the corresponding archived code, data, and vocabularies. For the current workflow, see the [training guide](training.md).
 
-To inspect a training checkpoint, pass `--epoch N` on the command line or `--option epoch=N` in the viewer. To load an older model with fully recursive IDS, start the viewer with `--adapter recursive_ids:load`.
+To load the archived model with fully recursive IDS, start the viewer with `--adapter recursive_ids:load`.
 
 ### Replay the writing-unit experiments
 

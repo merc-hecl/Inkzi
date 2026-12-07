@@ -65,7 +65,7 @@ uv run python -m inkzi.train --cache UNIT_CACHE --vocab CODEC/direct-curve.json 
 
 采样计划让每条汉字轨迹每轮出现一次，其他书写单元的总曝光与汉字相同。`--word-exposures` 分配整词的曝光次数，剩余次数分配给其他独立字符。更换数据时，按各组样本数重新选择整词曝光量，确保每条轨迹至少出现一次。计划绑定原训练缓存和行索引。
 
-将 `RUN` 指向 `out/YYYY-MM-DD/` 下的新目录。训练会保存模型权重、曲线词表、文字条件和书写者表，并在 `metrics.jsonl` 记录进度。训练完成后，命令行和网页预览都可以加载这个目录。 [运行模型](../README.md#快速开始)
+将 `RUN` 指向 `out/YYYY-MM-DD/` 下的新目录。训练在 `metrics.jsonl` 记录进度，并在完成后保存 `model.pt`。命令行和网页预览都从 `RUN` 加载权重、曲线词表、文字条件和书写者表。 [运行模型](../README.md#快速开始)
 
 `--init-from RUN` 可加载曲线词表、文字条件、书写者编号和模型配置均一致的初始权重。
 

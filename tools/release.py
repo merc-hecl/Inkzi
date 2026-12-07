@@ -37,7 +37,7 @@ def package_model(model_run, output):
             or sha256(original_manifest).hexdigest() != complete["manifest_sha256"]):
         raise ValueError(f"Invalid completed model run: {model_run}")
 
-    checkpoint = {"file": f"epoch-{epoch}.pt", "sha256": complete["checkpoint_sha256"]}
+    checkpoint = {"file": "model.pt", "sha256": complete["checkpoint_sha256"]}
     members = {}
     for entry in (manifest["codec"], manifest["text_condition"], manifest["writers"], checkpoint):
         name = entry["file"]
@@ -47,7 +47,6 @@ def package_model(model_run, output):
         if sha256(data).hexdigest() != entry["sha256"]:
             raise ValueError(f"Artifact checksum does not match: {model_run / name}")
         members[name] = data
-    members["model.pt"] = members.pop(checkpoint["file"])
 
     manifest.pop("training_cache", None)
     settings = manifest["settings"]

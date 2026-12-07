@@ -54,26 +54,20 @@ class InkGenerator:
         ).tolist()
 
 
-def load_run(run, *, epoch=None, device="cpu", repo_root=None):
+def load_run(run, *, device="cpu", repo_root=None):
     run = Path(run).resolve()
     manifest_bytes = (run / "manifest.json").read_bytes()
     manifest = json.loads(manifest_bytes)
     completion_path = run / "complete.json"
-    complete = json.loads(completion_path.read_bytes()) if completion_path.is_file() else None
-    if epoch is None:
-        if complete is None:
-            raise ValueError("the run is unfinished; select a saved epoch explicitly")
-        epoch = complete["epoch"]
-    if epoch < 1 or epoch > len(manifest["epoch_steps"]):
+    if not completion_path.is_file():
+        raise ValueError(f"the run is unfinished: {run}")
+    complete = json.loads(completion_path.read_bytes())
+    epoch = complete["epoch"]
+    if not 1 <= epoch <= len(manifest["epoch_steps"]):
         raise ValueError(f"epoch {epoch} is outside the run schedule")
-    completed_epoch = complete is not None and epoch == complete["epoch"]
-    checkpoint_path = run / f"epoch-{epoch}.pt"
-    published_path = run / "model.pt"
-    if completed_epoch and not checkpoint_path.is_file() and published_path.is_file():
-        checkpoint_path = published_path
-    checkpoint = checkpoint_path.read_bytes()
-    if complete and (not complete["epoch_end"] or sha256(manifest_bytes).hexdigest() != complete["manifest_sha256"]
-                     or (completed_epoch and sha256(checkpoint).hexdigest() != complete["checkpoint_sha256"])):
+    checkpoint = (run / "model.pt").read_bytes()
+    if (not complete["epoch_end"] or sha256(manifest_bytes).hexdigest() != complete["manifest_sha256"]
+            or sha256(checkpoint).hexdigest() != complete["checkpoint_sha256"]):
         raise ValueError(f"the checkpoint or manifest differs from the completed run in {run}")
 
     if "codec" in manifest and "writers" in manifest:
@@ -116,13 +110,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("text", nargs="+", help="One text condition per argument. Quote multi-word prompts.")
     parser.add_argument("--run", type=Path, required=True, help="Directory containing the model and its inference files.")
-    parser.add_argument("--epoch", type=int)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--writer", type=int, help="One-based writer ID, as used by the viewer")
     parser.add_argument("--out", type=Path,
                         help="Output file in an existing directory. Use .png or .svg for an image. JSON defaults to stdout.")
     args = parser.parse_args()
-    generator = load_run(args.run, epoch=args.epoch, device=args.device)
+    generator = load_run(args.run, device=args.device)
     writer = None
     if args.writer is not None:
         if not 1 <= args.writer <= len(generator.writer_ids):
