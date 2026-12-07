@@ -1,6 +1,6 @@
 # 笔迹预览
 
-安装依赖并准备模型运行目录后，从仓库根目录启动服务。将 `RUN` 替换为模型目录。 [环境与快速开始](../README.md#快速开始)
+安装依赖后，在仓库根目录启动服务。将 `RUN` 换成模型目录。 [环境与快速开始](../README.md#快速开始)
 
 ```sh
 uv run --no-sync python tools/inference_viewer/serve.py --option archive_dir=RUN
@@ -8,9 +8,7 @@ uv run --no-sync python tools/inference_viewer/serve.py --option archive_dir=RUN
 
 ## 操作
 
-打开 [Inkzi 笔迹预览](http://127.0.0.1:8765/)。点击纸面直接输入，按 Enter 提交草稿并逐笔书写。草稿为空时，按 Enter 移到下一行行首。按 Shift+Enter 在草稿中换行。已提交的文字随对应的字或词落笔而飘散。可以粘贴多行文字。空草稿时可用方向键移笔。纸面底部支持暂停、重播和拖动进度。
-
-回放时，铅笔保持斜向右侧的握笔角度，落笔时贴着轨迹，抬笔时离开纸面。暂停和写完后，铅笔悬停在行末旁边的留白处。
+在纸面输入或粘贴文字，按 Enter 生成笔迹。按 Shift+Enter 在草稿中换行。草稿为空时，按 Enter 移到下一行行首，按方向键移笔。纸面底部可暂停、重播和拖动进度。 [Inkzi 笔迹预览](http://127.0.0.1:8765/)
 
 「模型」默认使用不指定书写者和温度 0，也可手动指定编号、随机选择、调整温度和 Top K，或用当前参数重写整页。同一设备、同一份权重和同一段输入可用固定种子复现采样。
 
@@ -18,11 +16,9 @@ uv run --no-sync python tools/inference_viewer/serve.py --option archive_dir=RUN
 
 默认适配器将连续的英文字母作为一个书写单元，汉字、数字和标点逐个生成，空格和换行参与排版。在「设置 → 模型」下可展开查看所加载权重的完整字符词表。输入表外字符时，页面会指出超出词表的字符。
 
-## 加载其他权重
+## 推理选项
 
-网页和命令行共用同一个模型加载器。未传 `--option archive_dir` 时，网页使用默认的全量书写单元模型归档。文件在 `out/2026-12-05/inkzi-full-unit-8x128-seed0/run/`。可传 `--option device=cuda` 在 GPU 上推理。
-
-加载短段权重时用 `--option mode=segment`，每次提交的文本会作为一条完整条件，笔迹按整段返回。用 `--option epoch=1` 可以加载指定轮次。历史全递归 IDS 模型使用 `--adapter recursive_ids:load`。
+在 GPU 上推理时加 `--option device=cuda`。加载短段模型时加 `--option mode=segment`，每次提交的文字按一段连续笔迹生成。
 
 ```powershell
 uv run --no-sync python tools/inference_viewer/serve.py --port 8770 --option archive_dir=RUN --option mode=segment

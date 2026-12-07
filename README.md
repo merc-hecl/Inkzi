@@ -1,35 +1,30 @@
 # Inkzi
 
-Inkzi 根据文本生成按笔顺排列的二维手写轨迹。当前模型支持单个汉字、英文整词、数字和词表内的标点。网页可将中英文书写单元排在同一纸面，回放笔顺并导出 PNG。
+Inkzi 根据文本生成二维手写轨迹，支持单个汉字、英文单词、数字和词表内的标点。网页可在同一页排版中英文，回放笔顺并导出 PNG。
 
 ## 快速开始
 
-在源码目录用 uv 安装依赖。项目开发环境使用 Python 3.13。Windows x64 的锁定依赖从 PyTorch CUDA 12.8 源安装，推理默认使用 CPU。
+用 uv 安装依赖。项目使用 Python 3.13，推理默认使用 CPU。
 
 ```sh
+git clone https://github.com/merc-hecl/Inkzi.git
+cd Inkzi
 uv sync --locked
 ```
 
-将命令中的 `RUN` 替换为已有的模型运行目录，或解压后的推理包目录。命令行的每个位置参数是一条独立的文本条件，输出 JSON 包含笔画坐标及生成状态。
+将以下命令中的 `RUN` 换成模型目录。可加载已有模型，也可自行训练。命令行按参数逐项生成笔迹，将笔画坐标和生成状态写入 JSON。 [训练流程](docs/training.md)
 
 ```sh
 uv run --no-sync python -m inkzi.inference 中 Hello 2 。 --run RUN --out predictions.json
 ```
 
-用同一个目录启动网页预览。打开本地页面，点击纸面输入，按 Enter 生成笔迹。 [Inkzi 预览](http://127.0.0.1:8765/)
+用同一个模型目录启动网页预览。
 
 ```sh
 uv run --no-sync python tools/inference_viewer/serve.py --option archive_dir=RUN
 ```
 
-## 模型权重
-
-当前全量书写单元模型的公开分发授权待确认。已有训练目录可直接用于推理。授权明确后，GitHub Releases 将提供包含模型与配套词表的推理包。 [GitHub Releases](https://github.com/merc-hecl/Inkzi/releases) · [模型文件与数据许可](docs/model-weights.md)
-
-## 文档
-
-- [训练流程](docs/training.md)覆盖数据转换、词表拟合、缓存和训练。
-- [笔迹预览](docs/inference-viewer.md)说明交互操作、加载短段权重和接入自定义模型。
+打开本地页面，在纸面输入文字，按 Enter 生成笔迹。 [Inkzi 预览](http://127.0.0.1:8765/) · [预览操作与模型接入](docs/inference-viewer.md)
 
 ## 数据与参考
 
@@ -38,10 +33,12 @@ uv run --no-sync python tools/inference_viewer/serve.py --option archive_dir=RUN
 - Make Me a Hanzi 的 `dictionary.txt` 用于构建 IDS 汉字结构条件，`graphics.txt` 用于标准字形实验。 [Make Me a Hanzi](https://github.com/skishore/makemeahanzi)
 - 独立评估使用 ICDAR 2013 联机单字集、UNIPEN 英文整词子集和 UJI Pen Characters 2 的测试集。 [ICDAR 2013 数据](https://nlpr.ia.ac.cn/databases/handwriting/Download.html#download-competition-test-data) · [UNIPEN](https://zenodo.org/records/1195803) · [UJI Pen Characters 2](https://archive.ics.uci.edu/dataset/177/uji+pen+characters+version+2)
 
-PenGPT 是 Inkzi 笔迹建模的主要参考。Inkzi 将笔运动编码为离散 token，再用以文本为条件的自回归 Transformer 生成笔迹序列。当前模型用曲线片段、位移和常见 token 短语构建笔迹词表。权重发布方式也参考 PenGPT 的 GitHub Releases。 [PenGPT 论文](https://arxiv.org/abs/2611.38036) · [PenGPT Releases](https://github.com/greydanus/pengpt/releases)
+Inkzi 的笔迹建模主要参考 PenGPT。Inkzi 将笔运动编码为离散 token，再用文本条件的自回归 Transformer 生成笔迹序列。笔迹词表由曲线片段、位移和常见 token 短语组成。 [PenGPT 论文](https://arxiv.org/abs/2611.38036) · [PenGPT 代码](https://github.com/greydanus/pengpt)
 
 短段微调参考 InkFormer 从单字模型迁移到连续笔迹的做法。 [InkFormer](https://github.com/awei669/InkFormer)
 
 ## License
 
-Inkzi 的原创代码和配套文档采用 MIT 许可。模型推理包和训练数据按其来源条款与对应的分发许可处理。 [MIT License](LICENSE) · [模型权重与数据许可](docs/model-weights.md)
+Inkzi 的源代码采用 MIT 许可证。 [MIT License](LICENSE)
+
+模型权重遵循所用训练数据集的许可证和使用条款，限非商业研究使用。 [模型权重与数据许可](docs/model-weights.md)

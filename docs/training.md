@@ -1,6 +1,6 @@
 # 训练 Inkzi
 
-从仓库根目录运行以下命令。先安装依赖，再按各来源的条款取得所需数据。 [环境与快速开始](../README.md#快速开始) · [数据许可](model-weights.md)
+先安装依赖，再按各来源的条款取得数据。Windows x64 的 uv 配置使用 CUDA 12.8 版 PyTorch。以下命令从仓库根目录运行。 [环境与快速开始](../README.md#快速开始) · [数据许可](model-weights.md)
 
 ## 数据来源与划分
 
@@ -10,7 +10,7 @@
 
 原始转换记录原有的作者划分。CASIA POT 和 WPTT 保留官方测试组，DeepWriting 的派生词继承父样本所属的划分。当前全量模型合并六个 CASIA POT 包和 DeepWriting 的原有切分，独立外测使用 ICDAR-2013、UNIPEN 英文子集和 UJI 原测试集。
 
-## 正式训练流程
+## 训练流程
 
 当前模型按单个汉字、英文整词、数字或词表内的独立符号生成笔迹。文字查训练集码点词表，汉字的有序 IDS 拆分与整字向量融合。各类书写单元共用曲线词表和自回归解码器。
 
@@ -50,9 +50,9 @@ uv run python -m inkzi.datasets.curve_tokens fit NORMALIZED --all-units --sample
 uv run python -m inkzi.datasets.curve_tokens encode NORMALIZED --all-units --encoder CODEC/curve-encoder.dll --vocab CODEC/direct-curve.json --out ENCODED
 ```
 
-复用已训练权重时，用训练时的曲线词表直接编码。当前默认模型的运行目录包含配套的 `direct-curve.json`。正式 `fit` 会按给定输入和种子重新抽样，历史拟合的样本 ID 保存在对应的拟合清单中。
+复用已训练权重时，用模型目录里的 `direct-curve.json` 编码。`fit` 会按输入和种子抽样，并在拟合清单里记录样本 ID。
 
-### 训练与检查点
+### 训练模型
 
 `unit_cache` 只打包训练轨迹。`text_conditions` 从同一缓存提取码点词表，并为汉字构建有序 IDS 条件。将 `DICTIONARY.txt` 替换为 Make Me a Hanzi 的 `dictionary.txt` 本地路径。 [Make Me a Hanzi 字典](https://github.com/skishore/makemeahanzi/blob/bddc96d41bef78427ed0e034e9f7e31d71fd1b92/dictionary.txt)
 
@@ -65,6 +65,8 @@ uv run python -m inkzi.train --cache UNIT_CACHE --vocab CODEC/direct-curve.json 
 
 采样计划让每条汉字轨迹每轮出现一次，其他书写单元的总曝光与汉字相同。`--word-exposures` 分配整词的曝光次数，剩余次数分配给其他独立字符。更换数据时，按各组样本数重新选择整词曝光量，确保每条轨迹至少出现一次。计划绑定原训练缓存和行索引。
 
-将 `RUN` 指向 `out/YYYY-MM-DD/` 下尚未使用的运行目录。训练将曲线词表、文字词表与 IDS、作者表和各轮权重写入该目录。查看 `metrics.jsonl` 跟踪训练进度。`--init-from RUN` 可加载曲线词表、文字条件、作者编号和模型配置均一致的初始权重。
+将 `RUN` 指向 `out/YYYY-MM-DD/` 下的新目录。训练会保存模型权重、曲线词表、文字条件和书写者表，并在 `metrics.jsonl` 记录进度。训练完成后，命令行和网页预览都可以加载这个目录。 [运行模型](../README.md#快速开始)
+
+`--init-from RUN` 可加载曲线词表、文字条件、书写者编号和模型配置均一致的初始权重。
 
 加 `--recovery-every 100` 可保存恢复点。恢复未结束的训练时，用相同输入与设置运行并加 `--resume`。

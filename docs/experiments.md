@@ -19,11 +19,13 @@
 | 2026-12-04 | 短段微调 | `out/2026-12-04/inkzi-short-segment-finetune/` 保存原采样的短段配方和权重 |
 | 2026-12-05 | 短段三类采样对照 | `out/2026-12-05/inkzi-short-segment-balanced/` 的 `train_balanced.py`、`sampling-plan.json` 和 `evaluation/` |
 | 2026-12-05 | 全量书写单元数据和训练配方 | `out/2026-12-05/inkzi-full-unit-data/` 保存划分、数据处理脚本、缓存和词表。`out/2026-12-05/inkzi-full-unit-training-plan/` 保存逐行采样计划、显存复测和训练配方 |
-| 2026-12-05 | 全量书写单元模型与三套独立外测 | `out/2026-12-05/inkzi-full-unit-8x128-seed0/` 下的 `run/` 保存网页默认的第 3 轮权重和配套词表，`evaluation/` 保存外测协议、计分和笔迹 |
+| 2026-12-05 | 全量书写单元模型与三套独立外测 | `out/2026-12-05/inkzi-full-unit-8x128-seed0/` 下的 `run/` 保存模型权重和配套词表，`evaluation/` 保存外测协议、计分和笔迹 |
 
 ## 历史命令
 
 以下是旧实验的运行记录。复跑时使用对应的本地实验代码、数据与词表。当前正式入口见 [训练流程](training.md)。
+
+复查某个训练检查点时，命令行传 `--epoch N`，网页预览传 `--option epoch=N`。加载历史全递归 IDS 模型时，网页预览使用 `--adapter recursive_ids:load`。
 
 ### 单元实验复跑
 
