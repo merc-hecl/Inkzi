@@ -6,6 +6,10 @@ Inkzi generates two-dimensional handwriting from text. It supports individual Ch
 
 [Training](training.md) · [Viewer](inference-viewer.md) · [Model and data licenses](model-weights.md) · [Experiment archives](experiments.md)
 
+## Inference sample
+
+![Chinese, English, digits, and symbols handwritten across five lines on one page](../samples/2026-12-07/readme-handwriting.png)
+
 ## Quick start
 
 Install the dependencies with uv. The repository uses Python 3.13. Inference runs on the CPU by default.
@@ -43,7 +47,7 @@ Open the local viewer, type on the page, and press Enter to generate handwriting
 
 PenGPT is the main reference for Inkzi's handwriting model. Inkzi encodes pen motion as discrete tokens. A text-conditioned autoregressive Transformer generates the token sequence. The vocabulary contains curve segments, displacements, and common token sequences. [PenGPT paper](https://arxiv.org/abs/2611.38036) · [PenGPT code](https://github.com/greydanus/pengpt)
 
-The short-sequence experiments use InkFormer as a reference for adapting a model trained on isolated characters to continuous handwriting. [InkFormer](https://github.com/awei669/InkFormer)
+The web viewer uses Penna as a reference for its interface design. [Penna website](https://penna.luruke.com/)
 
 ## License
 

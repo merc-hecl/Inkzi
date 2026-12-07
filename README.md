@@ -4,6 +4,10 @@
 
 Inkzi 根据文本生成二维手写轨迹，支持单个汉字、英文单词、数字和词表内的标点。网页可在同一页排版中英文，回放笔顺并导出 PNG。
 
+## 推理样例
+
+![同一张纸上分行书写的中文、英文、数字和符号](docs/samples/2026-12-07/readme-handwriting.png)
+
 ## 快速开始
 
 用 uv 安装依赖。项目使用 Python 3.13，推理默认使用 CPU。
@@ -41,7 +45,7 @@ uv run --no-sync python tools/inference_viewer/serve.py --option "archive_dir=RU
 
 Inkzi 的笔迹建模主要参考 PenGPT。Inkzi 将笔运动编码为离散 token，再用文本条件的自回归 Transformer 生成笔迹序列。笔迹词表由曲线片段、位移和常见 token 短语组成。 [PenGPT 论文](https://arxiv.org/abs/2611.38036) · [PenGPT 代码](https://github.com/greydanus/pengpt)
 
-短段微调参考 InkFormer 从单字模型迁移到连续笔迹的做法。 [InkFormer](https://github.com/awei669/InkFormer)
+推理预览网页的界面设计参考了 Penna。 [Penna 网站](https://penna.luruke.com/)
 
 ## License
 
