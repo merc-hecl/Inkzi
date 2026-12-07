@@ -1,4 +1,4 @@
-"""Load Inkzi checkpoints and generate normalized pen trajectories."""
+"""Generate pen trajectories and export them as JSON, PNG, or SVG."""
 
 import argparse
 from dataclasses import dataclass
@@ -12,6 +12,7 @@ import torch
 from .datasets.text_conditions import TextVocabulary, load_conditions
 from .datasets.token_cache import Vocabulary
 from .model import InkConfig, InkModel
+from .rendering import save_ink_image
 
 
 RUN_FORMAT = "inkzi-run-v1"
@@ -109,11 +110,12 @@ def load_run(run, *, epoch=None, device="cpu", repo_root=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("text", nargs="+", help="One text condition per argument. Quote multi-word prompts.")
-    parser.add_argument("--run", type=Path, required=True)
+    parser.add_argument("--run", type=Path, required=True, help="Directory containing the model and its inference files.")
     parser.add_argument("--epoch", type=int)
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--writer", type=int, help="One-based writer ID, as used by the viewer")
-    parser.add_argument("--out", type=Path)
+    parser.add_argument("--out", type=Path,
+                        help="Output file in an existing directory. Use .png or .svg for an image. JSON defaults to stdout.")
     args = parser.parse_args()
     generator = load_run(args.run, epoch=args.epoch, device=args.device)
     writer = None
@@ -128,7 +130,15 @@ def main():
         tokens = sequence[:sequence.index(vocab.eos)] if ended else sequence
         paths, valid = vocab.strokes(tokens)
         items.append({"text": label, "complete": ended, "valid": bool(ended and valid),
-                      "tokens": tokens, "strokes": [path.tolist() for path in paths]})
+                      "tokens": tokens, "strokes": paths})
+    if args.out and args.out.suffix.lower() in (".png", ".svg"):
+        try:
+            save_ink_image(items, args.out)
+        except ValueError as error:
+            parser.error(str(error))
+        return
+    for item in items:
+        item["strokes"] = [stroke.tolist() for stroke in item["strokes"]]
     result = json.dumps(items, ensure_ascii=False, allow_nan=False) + "\n"
     if args.out:
         args.out.write_text(result, encoding="utf-8")

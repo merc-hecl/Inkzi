@@ -1,9 +1,9 @@
 # 笔迹预览
 
-安装依赖后，在仓库根目录启动服务。将 `RUN` 换成模型目录。 [环境与快速开始](../README.md#快速开始)
+安装依赖后，在仓库根目录启动服务。将 `RUN` 换成模型目录，可以使用绝对路径或相对路径。 [环境与快速开始](../README.md#快速开始)
 
 ```sh
-uv run --no-sync python tools/inference_viewer/serve.py --option archive_dir=RUN
+uv run --no-sync python tools/inference_viewer/serve.py --option "archive_dir=RUN"
 ```
 
 ## 操作
@@ -21,7 +21,7 @@ uv run --no-sync python tools/inference_viewer/serve.py --option archive_dir=RUN
 在 GPU 上推理时加 `--option device=cuda`。加载短段模型时加 `--option mode=segment`，每次提交的文字按一段连续笔迹生成。
 
 ```powershell
-uv run --no-sync python tools/inference_viewer/serve.py --port 8770 --option archive_dir=RUN --option mode=segment
+uv run --no-sync python tools/inference_viewer/serve.py --port 8770 --option "archive_dir=RUN" --option mode=segment
 ```
 
 ## 接入新的推理模型
