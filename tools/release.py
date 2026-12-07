@@ -1,20 +1,15 @@
-"""Build a local Inkzi release with two model archives and a source archive."""
+"""Build local release archives for the default and base models."""
 
 import argparse
 from datetime import date
 from hashlib import sha256
 import json
 from pathlib import Path
-import subprocess
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 REPO = Path(__file__).resolve().parents[1]
-SOURCE_PATHS = (
-    ".gitignore", ".python-version", "AGENTS.md", "LICENSE", "README.md", "progess.md",
-    "pyproject.toml", "uv.lock", "docs", "src", "tools",
-)
 
 
 def release_date(value):
@@ -52,6 +47,7 @@ def package_model(model_run, output):
         if sha256(data).hexdigest() != entry["sha256"]:
             raise ValueError(f"Artifact checksum does not match: {model_run / name}")
         members[name] = data
+    members["model.pt"] = members.pop(checkpoint["file"])
 
     manifest.pop("training_cache", None)
     settings = manifest["settings"]
@@ -62,18 +58,11 @@ def package_model(model_run, output):
     complete["manifest_sha256"] = sha256(members["manifest.json"]).hexdigest()
     members["complete.json"] = (json.dumps(complete, indent=2) + "\n").encode("utf-8")
     members["MODEL-NOTICE.md"] = (REPO / "docs/model-weights.md").read_bytes()
+    for name in ("MakeMeAHanzi-LGPL.txt", "GPL-3.0.txt"):
+        members[f"licenses/{name}"] = (REPO / "docs" / "licenses" / name).read_bytes()
 
     write_archive(output, members)
     return complete["checkpoint_sha256"], settings.get("base_checkpoint_sha256")
-
-
-def package_source(output):
-    listed = subprocess.check_output(
-        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", *SOURCE_PATHS],
-        cwd=REPO,
-    ).decode("utf-8")
-    members = {name: (REPO / name).read_bytes() for name in set(listed.split("\0")) if (REPO / name).is_file()}
-    write_archive(output, members)
 
 
 def build_release(version, base_run, model_run):
@@ -83,17 +72,15 @@ def build_release(version, base_run, model_run):
         working = Path(folder)
         base = working / f"model-base-{version}.zip"
         model = working / f"model-{version}.zip"
-        source = working / f"inkzi-source-{version}.zip"
         base_hash, _ = package_model(base_run, base)
         model_hash, model_parent = package_model(model_run, model)
         if base_hash == model_hash:
             raise ValueError("The base and default model weights are identical.")
         if model_parent and model_parent != base_hash:
             raise ValueError("The default model records a different base checkpoint.")
-        package_source(source)
 
         checksums = working / "SHA256SUMS.txt"
-        archives = (model, base, source)
+        archives = (model, base)
         lines = [f"{sha256(path.read_bytes()).hexdigest()}  {path.name}" for path in archives]
         checksums.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
         return [path.replace(destination / path.name) for path in (*archives, checksums)]
@@ -108,7 +95,7 @@ def main():
     try:
         for artifact in build_release(args.version, args.base_run, args.model_run):
             print(artifact)
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, KeyError) as error:
         parser.exit(1, f"{error}\n")
 
 

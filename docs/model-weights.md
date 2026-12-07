@@ -18,3 +18,5 @@
 | IAM-OnDB | 随 DeepWriting Extended 收录的英文笔迹 | 非商业研究使用。 [IAM-OnDB 使用条款](https://fki.tic.heia-fr.ch/databases/download-the-iam-on-line-handwriting-database) |
 | Make Me a Hanzi `dictionary.txt` | 构建 IDS 汉字结构条件 | LGPL-3.0-or-later。 [Make Me a Hanzi 许可](https://github.com/skishore/makemeahanzi/blob/bddc96d41bef78427ed0e034e9f7e31d71fd1b92/COPYING) |
 | Make Me a Hanzi `graphics.txt` | 标准字形实验 | Arphic Public License。 [Make Me a Hanzi 许可](https://github.com/skishore/makemeahanzi/blob/bddc96d41bef78427ed0e034e9f7e31d71fd1b92/COPYING) |
+
+模型包中的 `text-conditions.npz` 提取并展开了 Make Me a Hanzi 字典中的 IDS，按 LGPL-3.0-or-later 分发。`licenses/` 随包提供上游版权声明和许可全文。 [原始字典](https://github.com/skishore/makemeahanzi/blob/bddc96d41bef78427ed0e034e9f7e31d71fd1b92/dictionary.txt) · [转换代码](https://github.com/merc-hecl/Inkzi/blob/716a30d6fd393355d1d3893e29479d410f6e5681/src/inkzi/datasets/text_conditions.py)

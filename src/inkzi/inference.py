@@ -66,9 +66,14 @@ def load_run(run, *, epoch=None, device="cpu", repo_root=None):
         epoch = complete["epoch"]
     if epoch < 1 or epoch > len(manifest["epoch_steps"]):
         raise ValueError(f"epoch {epoch} is outside the run schedule")
-    checkpoint = (run / f"epoch-{epoch}.pt").read_bytes()
+    completed_epoch = complete is not None and epoch == complete["epoch"]
+    checkpoint_path = run / f"epoch-{epoch}.pt"
+    published_path = run / "model.pt"
+    if completed_epoch and not checkpoint_path.is_file() and published_path.is_file():
+        checkpoint_path = published_path
+    checkpoint = checkpoint_path.read_bytes()
     if complete and (not complete["epoch_end"] or sha256(manifest_bytes).hexdigest() != complete["manifest_sha256"]
-                     or (epoch == complete["epoch"] and sha256(checkpoint).hexdigest() != complete["checkpoint_sha256"])):
+                     or (completed_epoch and sha256(checkpoint).hexdigest() != complete["checkpoint_sha256"])):
         raise ValueError(f"the checkpoint or manifest differs from the completed run in {run}")
 
     if "codec" in manifest and "writers" in manifest:
