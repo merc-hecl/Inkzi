@@ -32,6 +32,7 @@ class InkGenerator:
     text_vocab: TextVocabulary
     writer_ids: dict
     device: torch.device
+    viewer_mode: str | None = None
 
     def validate_prompt(self, label):
         limit = self.model.config.max_text - 1
@@ -103,7 +104,9 @@ def load_run(run, *, device="cpu", repo_root=None):
     model = InkModel(config, vocabulary, forest)
     model.load_state_dict(saved["model"])
     model.to(device).eval()
-    return InkGenerator(model, vocabulary, text_vocab, {name: i for i, name in enumerate(names)}, device)
+    writer_ids = {name: index for index, name in enumerate(names)}
+    return InkGenerator(model, vocabulary, text_vocab, writer_ids, device,
+                        viewer_mode=manifest.get("release", {}).get("viewer_mode"))
 
 
 def main():

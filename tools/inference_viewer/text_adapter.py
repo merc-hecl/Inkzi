@@ -10,14 +10,75 @@ LAYOUT_KINDS = {"break", "space"}
 WRITER_GROUPS = {"casia": "中文（CASIA）", "deepwriting": "英文（DeepWriting）"}
 
 
+def segment_with_spaces(line):
+    label = line.strip()
+    if not label:
+        if line:
+            yield "space", line
+        return
+    start = len(line) - len(line.lstrip())
+    stop = start + len(label)
+    if start:
+        yield "space", line[:start]
+    yield "segment", label
+    if stop < len(line):
+        yield "space", line[stop:]
+
+
+def segment_items(text, limit):
+    parts, length = [], 0
+    for match in INPUT.finditer(text):
+        kind, value = match.lastgroup, match.group()
+        if kind == "break" or (kind == "space" and (len(value) > limit or value.strip(" "))):
+            yield from segment_with_spaces("".join(parts))
+            parts, length = [], 0
+            yield kind, value
+            continue
+        for start in range(0, len(value), limit):
+            part = value[start:start + limit]
+            if length + len(part) > limit:
+                yield from segment_with_spaces("".join(parts))
+                parts, length = [], 0
+            parts.append(part)
+            length += len(part)
+    yield from segment_with_spaces("".join(parts))
+
+
+def split_unfinished_segment(label):
+    middle = len(label) / 2
+    boundaries = (match.end() for match in INPUT.finditer(label) if match.end() < len(label))
+    cut = min(boundaries, key=lambda index: abs(index - middle), default=0)
+    if not cut:
+        return []
+    return [*segment_with_spaces(label[:cut]), *segment_with_spaces(label[cut:])]
+
+
+def layout_items(items, generated):
+    def flatten(ink):
+        for item in ink:
+            if isinstance(item, list):
+                yield from flatten(item)
+            else:
+                yield item
+
+    written = iter(generated)
+    result = []
+    for kind, label in items:
+        if kind in LAYOUT_KINDS:
+            result.append({"kind": kind, "text": label})
+        else:
+            result.extend(flatten(next(written)))
+    return result
+
+
 def build_text_generator(vocabulary, writer_ids, generate_batch, validate_prompt, device, *,
-                         literal_fallback=False, whole_segment=False):
+                         literal_fallback=False, max_segment_length=None):
     writer_names = {str(index + 1): name for name, index in writer_ids.items()}
 
     def generate_text(text, *, writer=None, sampling=None):
         name = writer_names[writer] if writer is not None else None
-        if whole_segment:
-            items = [("segment", text.strip())]
+        if max_segment_length is not None:
+            items = list(segment_items(text, max_segment_length))
         else:
             items = [(match.lastgroup, match.group()) for match in INPUT.finditer(text)]
         prompts = [(kind, label) for kind, label in items if kind not in LAYOUT_KINDS]
@@ -29,14 +90,36 @@ def build_text_generator(vocabulary, writer_ids, generate_batch, validate_prompt
         if sampling and sampling["temperature"] > 0 and sampling["top_k"] > 1:
             generator = torch.Generator(device=device).manual_seed(sampling["seed"])
             sample = (sampling["temperature"], sampling["top_k"], generator)
-        batches = prompts if sample else list(dict.fromkeys(prompts))
-        generated = []
-        for start in range(0, len(batches), 32):
-            batch = batches[start:start + 32]
-            streams = generate_batch([label for _, label in batch], name, sample)
-            for (kind, label), stream in zip(batch, streams):
+
+        pending = []
+        by_prompt = {}
+
+        def queue(kind, label):
+            key = kind, label
+            if sample is None and key in by_prompt:
+                return by_prompt[key]
+            result = []
+            pending.append((kind, label, result))
+            if sample is None:
+                by_prompt[key] = result
+            return result
+
+        generated = [queue(kind, label) for kind, label in prompts]
+        start = 0
+        while start < len(pending):
+            batch = pending[start:start + 32]
+            start += len(batch)
+            streams = generate_batch([label for _, label, _ in batch], name, sample)
+            for (kind, label, result), stream in zip(batch, streams, strict=True):
                 try:
                     if vocabulary.eos not in stream:
+                        if kind == "segment":
+                            parts = split_unfinished_segment(label)
+                            if parts:
+                                # Queue shorter retries and keep their places in the original segment.
+                                result.extend({"kind": part_kind, "text": part} if part_kind in LAYOUT_KINDS
+                                              else queue(part_kind, part) for part_kind, part in parts)
+                                continue
                         raise ValueError(f"「{label}」未生成完整笔迹。")
                     paths, valid = vocabulary.strokes(stream[:stream.index(vocabulary.eos)])
                     paths = [path for path in paths if len(path)]
@@ -47,15 +130,8 @@ def build_text_generator(vocabulary, writer_ids, generate_batch, validate_prompt
                     if not literal_fallback or kind != "character":
                         raise
                     item = {"kind": "literal", "text": label}
-                generated.append(item)
-        if not sample:
-            unique = dict(zip(batches, generated))
-            generated = [unique[prompt] for prompt in prompts]
-        written = iter(generated)
-        return [
-            {"kind": kind, "text": label} if kind in LAYOUT_KINDS else next(written)
-            for kind, label in items
-        ]
+                result.append(item)
+        return layout_items(items, generated)
 
     generate_text.writers = [
         {"id": writer, "label": writer, "group": WRITER_GROUPS.get(name.split(":", 1)[0], "")}

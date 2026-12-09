@@ -12,6 +12,11 @@ class DirectCurve:
         self.curves = np.asarray(config["curves"])
         self.moves = np.asarray(config["moves"], dtype=np.int64)
         self.symbols = [(i,) for i in range(995)] + list(map(tuple, config["phrases"]))
+        self.unit_boundary = config.get("unit_boundary")
+        if self.unit_boundary is not None and (
+            self.unit_boundary != 2 or any(2 in phrase for phrase in self.symbols[995:])
+        ):
+            raise ValueError("the unit boundary uses reserved symbol 2 outside curve phrases")
         self.pad = len(self.symbols)
         self.eos, self.bos = self.pad + 1, self.pad + 2
         self.next = np.full((len(self.states), self.pad + 3), -1, dtype=np.int64)
@@ -31,6 +36,9 @@ class DirectCurve:
                     self.next[s, token] = self.states.index(current)
 
     def step(self, state, t):
+        if t == self.unit_boundary and state == "ink":
+            # Keep the pen position and require a fresh stroke for the next unit.
+            return "start", 0, 0
         if t == 0 and state == "ink":
             return "end", 0, 0
         if t == 1 and state in ("start", "ink"):

@@ -139,9 +139,10 @@ def fit(args, model, data, vocabulary, raw_vocabulary, raw_conditions, names, *,
     if args.resume:
         saved_manifest = json.loads(manifest_path.read_bytes())
         expected_manifest = json.loads(json.dumps(manifest))
-        # The format label was renamed without changing the saved training state.
-        saved_manifest.pop("format", None)
-        expected_manifest.pop("format")
+        for recorded in (saved_manifest, expected_manifest):
+            # Older snapshots use a different format label. Microbatch size can change on resume.
+            recorded.pop("format", None)
+            recorded["settings"].pop("microbatch_tokens", None)
         if complete.exists() or saved_manifest != expected_manifest:
             raise ValueError("resume requires an unfinished run with the same inputs and settings")
         for key, (filename, _) in assets.items():
@@ -172,7 +173,10 @@ def fit(args, model, data, vocabulary, raw_vocabulary, raw_conditions, names, *,
     started = perf_counter()
     with main_log.open("a", encoding="utf-8", buffering=1) as log:
         if args.resume:
-            log.write(json.dumps({"resumed_from_step": finished}) + "\n")
+            event = {"resumed_from_step": finished, "microbatch_tokens": args.microbatch_tokens}
+            if "recovery_origin" in state:
+                event["recovery_origin"] = state["recovery_origin"]
+            log.write(json.dumps(event) + "\n")
         for epoch, epoch_data in enumerate(batches_by_epoch, 1):
             epoch_rng = np.random.default_rng(np.random.SeedSequence([args.seed, epoch]))
             schedule = epoch_data.schedule(epoch_rng, args.update_tokens)
@@ -190,8 +194,11 @@ def fit(args, model, data, vocabulary, raw_vocabulary, raw_conditions, names, *,
                     try:
                         loss, count = train_update(model, epoch_data, batch, rows, vocabulary, device, bf16, anonymous)
                         break
-                    except torch.cuda.OutOfMemoryError:
-                        if min(rows, len(batch)) <= 1:
+                    except RuntimeError as error:
+                        cuda_oom = isinstance(error, torch.cuda.OutOfMemoryError) or (
+                            str(error).startswith("CUDA error: out of memory")
+                        )
+                        if device.type != "cuda" or not cuda_oom or min(rows, len(batch)) <= 1:
                             raise
                     rows = min(rows, len(batch)) // 2
                     retries += 1

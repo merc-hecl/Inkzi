@@ -8,11 +8,11 @@
 - **CASIA WPTT**。OLHWDB 2.0–2.2 的行轨迹保留页号、行号和原始笔画顺序。清理时跳过带有未转写字符标记的行，原始整数坐标按 0.1 的单位解释。 [CASIA 数据说明](https://nlpr.ia.ac.cn/databases/handwriting/Download.html)
 - **DeepWriting Extended**。保留来源、书写者、转写及可用的词和字符标注。由整行派生的词样本保留父样本 ID，并使用归属明确的完整笔画。 [DeepWriting 项目和数据条款](https://ait.ethz.ch/deepwriting)
 
-原始转换记录原有的作者划分。CASIA POT 和 WPTT 保留官方测试组，DeepWriting 的派生词继承父样本所属的划分。当前全量模型合并六个 CASIA POT 包和 DeepWriting 的原有切分，独立外测使用 ICDAR-2013、UNIPEN 英文子集和 UJI 原测试集。
+转换保留原始的书写者和切分。2026-12-09 正式模型用全部六个 POT 包、WPTT 的训练行和裁切短句，以及 DeepWriting Extended 与 IAM-OnDB 的真人笔迹。WPTT 保留官方测试行，英文按书写者留出测试数据。训练缓存、采样计划和一次性脚本留在 `out/2026-12-09/inkzi-real-handwriting-from-scratch/`。 [训练与评估记录](../progess.md#2026-12-09--真人单元短句与整行从零训练)
 
 ## 训练流程
 
-当前模型按单个汉字、英文整词、数字或词表内的独立符号生成笔迹。文字查训练集码点词表，汉字的有序 IDS 拆分与整字向量融合。各类书写单元共用曲线词表和自回归解码器。
+下列命令重建单元基线。单个汉字、英文整词、数字和词表内的符号共用曲线词表和自回归解码器。文字查训练集码点词表，汉字的有序 IDS 拆分与整字向量融合。
 
 | 环节 | 代码 |
 | --- | --- |
@@ -69,4 +69,4 @@ uv run python -m inkzi.train --cache UNIT_CACHE --vocab CODEC/direct-curve.json 
 
 `--init-from RUN` 可加载曲线词表、文字条件、书写者编号和模型配置均一致的初始权重。
 
-加 `--recovery-every 100` 可保存恢复点。恢复未结束的训练时，用相同输入与设置运行并加 `--resume`。
+加 `--recovery-every 100` 可保存恢复点。恢复未结束的训练时，用相同输入与训练计划运行并加 `--resume`。显存不足时可以调低 `--microbatch-tokens`，每次优化更新仍使用同一个 token 预算。

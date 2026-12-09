@@ -8,7 +8,7 @@ After installing the dependencies, start the viewer from the repository root. Re
 uv run --no-sync python tools/inference_viewer/serve.py --option "archive_dir=RUN"
 ```
 
-Omit `archive_dir` to load the local default model. In the model settings, choose writer `1312` to generate standard glyphs. [Model descriptions](model-weights.md#models)
+Omit `archive_dir` to load the local 2026-12-09 model. Extract its ZIP into `out/2026-12-09/release/` or keep the original training archive in place. Use the 2026-12-07 model to generate standard glyphs with writer `1312`. [Model descriptions](model-weights.md#models)
 
 ## Use the viewer
 
@@ -18,11 +18,11 @@ In **模型** (Model), you can select a writer, choose one at random, adjust the
 
 Use **纸张** (Paper) to choose a paper type and color. Use **墨水** (Ink) to choose an ink color and stroke width. The browser saves the model, paper, and ink settings and lets you restore their defaults. **导出 PNG** (Export PNG) saves the current paper and the complete handwriting, including when playback is paused.
 
-The default adapter treats consecutive English letters as one writing unit. Chinese characters, digits, and punctuation each form a separate unit. Spaces and line breaks affect layout. Open **设置** (Settings), then **模型** (Model) to view the character list. The viewer reports any characters outside the list.
+The 2026-12-09 model generates a segment at a time by default. In unit mode, the viewer treats consecutive English letters as one writing unit. Chinese characters, digits, and punctuation each form a separate unit. Both modes use spaces and line breaks for layout. Expand the vocabulary under **设置** (Settings), then **模型** (Model) to see the supported characters. The viewer lists any unsupported characters in the input.
 
 ## Inference options
 
-Pass `--option device=cuda` to run inference on a GPU. For a model trained on short sequences, pass `--option mode=segment`. The viewer then sends each text submission to the model as one segment.
+Pass `--option device=cuda` to run inference on a GPU. The model archive sets the default mode. Pass `--option mode=segment` or `--option mode=units` to override it. Segment mode generates one segment per line and splits lines that exceed the text window. If a segment reaches the stroke limit, the service retries with shorter segments when a unit boundary is available. It keeps English words together where possible.
 
 ```powershell
 uv run --no-sync python tools/inference_viewer/serve.py --port 8770 --option "archive_dir=RUN" --option mode=segment

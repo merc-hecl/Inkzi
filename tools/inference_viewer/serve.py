@@ -22,7 +22,6 @@ ASSETS = {
     "/scene.js": ("scene.js", "text/javascript; charset=utf-8"),
     "/sound.js": ("sound.js", "text/javascript; charset=utf-8"),
 }
-MAX_REQUEST_BYTES = 64 * 1024
 
 
 def sampling_options(value):
@@ -82,9 +81,6 @@ class ViewerHandler(BaseHTTPRequestHandler):
             return
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if size > MAX_REQUEST_BYTES:
-                self.send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "输入太长，请分段生成。"})
-                return
             if size <= 0:
                 raise ValueError("empty request")
             data = json.loads(self.rfile.read(size))

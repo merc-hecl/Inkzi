@@ -10,11 +10,11 @@ Install the dependencies and obtain the data under each source's terms. On Windo
 - **CASIA WPTT**. The conversion for OLHWDB versions 2.0 to 2.2 keeps page numbers, line numbers, and stroke order. It skips lines marked as untranscribed and reads the original integer coordinates in units of 0.1. [CASIA data](https://nlpr.ia.ac.cn/databases/handwriting/Download.html)
 - **DeepWriting Extended**. The conversion keeps data sources, writer IDs, transcriptions, and available word and character annotations. Words extracted from lines retain the parent sample ID and use complete strokes assigned to the word. [DeepWriting project and data terms](https://ait.ethz.ch/deepwriting)
 
-Conversion preserves the original writer splits. CASIA POT and WPTT retain their official test sets. Words extracted from DeepWriting lines stay in their parent sample's split. The main model trains on all six CASIA POT packages and the original DeepWriting splits. External evaluation uses ICDAR 2013, the English subset of UNIPEN, and the original UJI test set.
+Conversion preserves the original writer IDs and splits. The 2026-12-09 model uses all six POT packages, WPTT training lines and phrases cut from those lines, and handwriting from DeepWriting Extended and IAM-OnDB. The run holds out the official WPTT test lines and splits the English data by writer. The training cache, sampling plan, and experiment scripts are in `out/2026-12-09/inkzi-real-handwriting-from-scratch/`. [Training and evaluation notes in Chinese](../../progess.md#2026-12-09--真人单元短句与整行从零训练)
 
 ## Training workflow
 
-The model generates one writing unit at a time. A unit is a Chinese character, an English word, a digit, or a supported standalone symbol. The model looks up text in the training set's Unicode code point vocabulary. For Chinese, it combines ordered ideographic description sequences (IDS) with whole-character embeddings. All units share a curve vocabulary and an autoregressive decoder.
+The commands below reproduce the single-unit baseline. Chinese characters, English words, digits, and supported symbols share a curve vocabulary and an autoregressive decoder. The model looks up text in the training set's Unicode code point vocabulary. For Chinese, it combines ordered ideographic description sequences (IDS) with whole-character embeddings.
 
 | Stage | Source |
 | --- | --- |
@@ -71,4 +71,4 @@ Set `RUN` to a new directory under `out/YYYY-MM-DD/`. Training records progress 
 
 Use `--init-from RUN` to load initial weights. The curve vocabulary, text conditions, writer IDs, and model configuration must match.
 
-Use `--recovery-every 100` to save recovery checkpoints. To resume a run, pass `--resume` with the same inputs and settings.
+Use `--recovery-every 100` to save recovery checkpoints. To resume a run, pass `--resume` with the same inputs and training schedule. If GPU memory is limited, lower `--microbatch-tokens`. The token budget per optimizer update stays the same.

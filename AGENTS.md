@@ -24,7 +24,7 @@
 
 ## Model releases
 
-- Use `YYYY-MM-DD` model versions. Package `model-YYYY-MM-DD.zip` and `model-base-YYYY-MM-DD.zip` with the [local release workflow](docs/en/release.md).
+- Use `YYYY-MM-DD` model versions. Package `model-YYYY-MM-DD.zip` with the [local release workflow](docs/en/release.md). Add `model-base-YYYY-MM-DD.zip` when the release includes a separate base model.
 
 ## Experiment archives
 

@@ -2,7 +2,7 @@
 
 [简体中文](../../README.md)
 
-Inkzi generates two-dimensional handwriting from text. It supports individual Chinese characters, English words, digits, and punctuation in the model's vocabulary. The web viewer lays out Chinese and English on the same page, replays the strokes in order, and exports PNG images.
+Inkzi generates two-dimensional handwriting from text. The 2026-12-09 model can write short Chinese phrases and multiple English words in one pass. It supports digits and punctuation in its vocabulary. The web viewer lays out Chinese and English on the same page, replays the strokes in order, and exports PNG images. [Model release workflow](release.md)
 
 [Training](training.md) · [Viewer](inference-viewer.md) · [Model and data licenses](model-weights.md) · [Experiment archives](experiments.md)
 
@@ -54,7 +54,7 @@ To encode a stroke, Inkzi tries several places to split it. For each proposed se
 
 During training, the model sees the text condition and the earlier tokens from the recorded strokes. Training uses the next recorded token as the target and teaches the model to give it a higher score. During generation it adds its own chosen token to the sequence before predicting again. [Training workflow](training.md)
 
-To replay the tokens, Inkzi adds each displacement to the current pen position. The two endpoints set the direction and size of the template. A move after a pen lift sets the start of the next stroke. The web viewer handles spacing and line breaks between generated characters or whole words.
+To replay the tokens, Inkzi adds each displacement to the current pen position. The two endpoints set the direction and size of the template. A move after a pen lift sets the start of the next stroke. The web viewer handles spacing and line breaks between generated segments.
 
 ### Text conditioning and recursive IDS
 
@@ -74,7 +74,7 @@ The decoder takes the earlier ink tokens and the pen position they imply. Each o
 
 ### One prediction while writing 春
 
-This example comes from the released model using writer `1312`, the standard-glyph writer. The model has finished the first three strokes and drawn the start of the fourth. From left to right, the diagram shows what the model sees, the shape it picks at this step, and the displacement it predicts over the following two steps.
+This example uses the 2026-12-07 model and writer `1312`, the standard-glyph writer. The model has finished the first three strokes and drawn the start of the fourth. From left to right, the diagram shows what the model sees, the shape it picks at this step, and the displacement it predicts over the following two steps.
 
 ![The inputs for 春 include writer 1312 and ink up to (39, −76). The model then emits 267, 74, and 123, and the pen reaches (3, −16)](../samples/2026-12-07/spring-prediction.png)
 
@@ -98,8 +98,7 @@ The stroke prefix is `[2050, 1018, 1086, 365, 264, 747, 1229, 37, 264, 870, 1, 8
 
 ## Data and references
 
-- The main model trains on isolated character trajectories from CASIA-OLHWDB versions 1.0 to 1.2 and whole-word trajectories from DeepWriting Extended, which includes IAM-OnDB data. [CASIA database and papers](https://nlpr.ia.ac.cn/databases/handwriting/home.html) · [DeepWriting project and paper](https://ait.ethz.ch/deepwriting) · [IAM-OnDB database and citation](https://fki.tic.heia-fr.ch/databases/iam-on-line-handwriting-database)
-- Experiments on short sequences use continuous strokes extracted from lines in CASIA-OLHWDB versions 2.0 to 2.2 and DeepWriting Extended. [Data sources and splits](training.md#data-sources-and-splits)
+- The default model uses isolated characters from CASIA-OLHWDB versions 1.0 to 1.2 and WPTT line trajectories from versions 2.0 to 2.2. English training uses words, short phrases, and lines from DeepWriting Extended and IAM-OnDB. [CASIA database and papers](https://nlpr.ia.ac.cn/databases/handwriting/home.html) · [DeepWriting project and paper](https://ait.ethz.ch/deepwriting) · [IAM-OnDB database and citation](https://fki.tic.heia-fr.ch/databases/iam-on-line-handwriting-database) · [Data sources and splits](training.md#data-sources-and-splits)
 - Make Me a Hanzi's `dictionary.txt` supplies ideographic description sequences (IDS) for Chinese character structure. Its `graphics.txt` supplies glyphs for the standard glyph experiments. [Make Me a Hanzi](https://github.com/skishore/makemeahanzi)
 - External evaluation uses the ICDAR 2013 online character set, the English word subset of UNIPEN, and the UJI Pen Characters 2 test set. [ICDAR 2013 data](https://nlpr.ia.ac.cn/databases/handwriting/Download.html#download-competition-test-data) · [UNIPEN](https://zenodo.org/records/1195803) · [UJI Pen Characters 2](https://archive.ics.uci.edu/dataset/177/uji+pen+characters+version+2)
 

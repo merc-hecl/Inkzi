@@ -2,7 +2,7 @@
 
 [English](docs/en/README.md)
 
-Inkzi 根据文本生成二维手写轨迹，支持单个汉字、英文单词、数字和词表内的标点。网页可在同一页排版中英文，回放笔顺并导出 PNG。
+Inkzi 根据文本生成二维手写轨迹。2026-12-09 版可一次生成中文短句和多个英文单词，也支持数字和词表内的标点。网页可在同一页排版中英文，回放笔顺并导出 PNG。 [模型发布流程](docs/release.md)
 
 ## 推理样例
 
@@ -52,7 +52,7 @@ Inkzi 从带文字标注的手写轨迹里学习运笔。输入「春」后，�
 
 训练模型时，输入是文字条件和样本里已经写过的 token。训练用样本的下一个 token 当作正确答案，让模型学会给它更高的分。生成时，模型把自己选出的编号加到序列末尾，再预测下一步。 [训练流程](docs/training.md)
 
-回放时，Inkzi 把位移加到当前笔尖位置，用起点和终点给模板定方向和大小。抬笔后的位移决定下一笔从哪里落下。网页预览把生成好的单字或整词排到纸上，处理它们之间的间距和换行。
+回放时，Inkzi 把位移加到当前笔尖位置，用起点和终点给模板定方向和大小。抬笔后的位移决定下一笔从哪里落下。网页预览把生成的笔迹排到纸上，处理各段之间的间距和换行。
 
 ### 文本条件和 IDS 递归拆分
 
@@ -72,7 +72,7 @@ IDS（表意文字描述序列）用组合符描述汉字部件的摆放方式�
 
 ### 「春」的一次实际预测
 
-用发布模型和标准字形书写者 `1312` 生成「春」。前三笔已经写完，第四笔刚写了一小段。下图从左到右依次是模型在这一时刻读到的内容、本步选出的曲线形状，以及随后两步确定的位移。
+这个例子使用 2026-12-07 版模型和标准字形书写者 `1312` 生成「春」。前三笔已经写完，第四笔刚写了一小段。下图从左到右依次是模型在这一时刻读到的内容、本步选出的曲线形状，以及随后两步确定的位移。
 
 ![「春」的输入包含书写者 1312 和截至坐标 (39, −76) 的笔迹，模型接着给出 267、74、123，笔尖到达 (3, −16)](docs/samples/2026-12-07/spring-prediction.png)
 
@@ -96,8 +96,7 @@ IDS（表意文字描述序列）用组合符描述汉字部件的摆放方式�
 
 ## 数据与参考
 
-- 全量书写单元模型使用 CASIA-OLHWDB 1.0–1.2 的单字符轨迹，以及 DeepWriting Extended 的整词轨迹。DeepWriting Extended 包含 IAM-OnDB 数据。 [CASIA 数据库与论文](https://nlpr.ia.ac.cn/databases/handwriting/home.html) · [DeepWriting 项目与论文](https://ait.ethz.ch/deepwriting) · [IAM-OnDB 数据库与引用](https://fki.tic.heia-fr.ch/databases/iam-on-line-handwriting-database)
-- 短段实验从 CASIA-OLHWDB 2.0–2.2 和 DeepWriting Extended 的行轨迹中提取连续笔迹。 [数据来源与划分](docs/training.md#数据来源与划分)
+- 正式模型使用 CASIA-OLHWDB 1.0–1.2 的单字符和 2.0–2.2 的 WPTT 行轨迹。英文使用 DeepWriting Extended 和 IAM-OnDB 的单词、短句与整行。 [CASIA 数据库与论文](https://nlpr.ia.ac.cn/databases/handwriting/home.html) · [DeepWriting 项目与论文](https://ait.ethz.ch/deepwriting) · [IAM-OnDB 数据库与引用](https://fki.tic.heia-fr.ch/databases/iam-on-line-handwriting-database) · [数据来源与划分](docs/training.md#数据来源与划分)
 - Make Me a Hanzi 的 `dictionary.txt` 用于构建 IDS 汉字结构条件，`graphics.txt` 用于标准字形实验。 [Make Me a Hanzi](https://github.com/skishore/makemeahanzi)
 - 独立评估使用 ICDAR 2013 联机单字集、UNIPEN 英文整词子集和 UJI Pen Characters 2 的测试集。 [ICDAR 2013 数据](https://nlpr.ia.ac.cn/databases/handwriting/Download.html#download-competition-test-data) · [UNIPEN](https://zenodo.org/records/1195803) · [UJI Pen Characters 2](https://archive.ics.uci.edu/dataset/177/uji+pen+characters+version+2)
 

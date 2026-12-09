@@ -6,7 +6,7 @@
 uv run --no-sync python tools/inference_viewer/serve.py --option "archive_dir=RUN"
 ```
 
-省略 `archive_dir` 时，服务加载本地的正式模型。在「模型」中选择书写者 `1312` 可生成标准字形。 [模型说明](model-weights.md#模型)
+省略 `archive_dir` 时，服务加载本地 2026-12-09 正式模型。可将 ZIP 解压到 `out/2026-12-09/release/`，也可保留原训练归档供服务加载。使用标准字形书写者 `1312` 时，请加载 2026-12-07 版。 [模型说明](model-weights.md#模型)
 
 ## 操作
 
@@ -16,11 +16,11 @@ uv run --no-sync python tools/inference_viewer/serve.py --option "archive_dir=RU
 
 「纸张」可选纸型和纸色，「墨水」可选墨色和笔画宽度。浏览器会记住这三组设置，也可以恢复默认。右上角「导出 PNG」保存当前纸张和完整笔迹，适用于暂停在任意进度时。
 
-默认适配器将连续的英文字母作为一个书写单元，汉字、数字和标点逐个生成，空格和换行参与排版。在「设置 → 模型」下可展开查看所加载权重的完整字符词表。输入表外字符时，页面会指出超出词表的字符。
+2026-12-09 版默认整段生成。逐项模式将连续英文字母作为一个单元，汉字、数字和标点逐个生成。两种模式都按空格和换行排版。在「设置 → 模型」下可展开查看当前词表。页面会指出输入中超出词表的字符。
 
 ## 推理选项
 
-在 GPU 上推理时加 `--option device=cuda`。加载短段模型时加 `--option mode=segment`，每次提交的文字按一段连续笔迹生成。
+在 GPU 上推理时加 `--option device=cuda`。发布包会指定默认模式。可用 `--option mode=segment` 或 `--option mode=units` 显式切换。整段模式按行生成，超过文本窗口时自动拆段。若某段用完笔迹窗口仍未结束，服务会在可用的字词边界拆短后重试。拆分时优先保留完整英文词。
 
 ```powershell
 uv run --no-sync python tools/inference_viewer/serve.py --port 8770 --option "archive_dir=RUN" --option mode=segment

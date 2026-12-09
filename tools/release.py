@@ -1,10 +1,11 @@
-"""Build local release archives for the default and base models."""
+"""Build a local release archive for the default model and an optional base model."""
 
 import argparse
 from datetime import date
 from hashlib import sha256
 import json
 from pathlib import Path
+from subprocess import CalledProcessError, check_output
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
@@ -27,7 +28,7 @@ def write_archive(output, members):
             archive.writestr(ZipInfo(f"{output.stem}/{name}"), data, compress_type=ZIP_DEFLATED)
 
 
-def package_model(model_run, output):
+def package_model(model_run, output, release):
     original_manifest = (model_run / "manifest.json").read_bytes()
     manifest = json.loads(original_manifest)
     complete = json.loads((model_run / "complete.json").read_bytes())
@@ -53,6 +54,10 @@ def package_model(model_run, output):
     settings.pop("base", None)
     if "sampling_plan" in settings:
         settings["sampling_plan"].pop("path", None)
+    if "experiment" in manifest:
+        for key in ("holdouts", "real_provenance", "sampling_plan"):
+            manifest["experiment"].pop(key, None)
+    manifest["release"] = release
     members["manifest.json"] = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
     complete["manifest_sha256"] = sha256(members["manifest.json"]).hexdigest()
     members["complete.json"] = (json.dumps(complete, indent=2) + "\n").encode("utf-8")
@@ -64,22 +69,27 @@ def package_model(model_run, output):
     return complete["checkpoint_sha256"], settings.get("base_checkpoint_sha256")
 
 
-def build_release(version, base_run, model_run):
+def build_release(version, model_run, *, model_mode="units", base_run=None):
+    source_commit = check_output(["git", "rev-parse", "--verify", "HEAD"], cwd=REPO, text=True).strip()
+    source_dirty = bool(check_output(["git", "status", "--porcelain"], cwd=REPO))
+    release = {"version": version, "source_commit": source_commit, "source_dirty": source_dirty}
     destination = REPO / "out" / version / "release"
     destination.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=destination) as folder:
         working = Path(folder)
-        base = working / f"model-base-{version}.zip"
         model = working / f"model-{version}.zip"
-        base_hash, _ = package_model(base_run, base)
-        model_hash, model_parent = package_model(model_run, model)
-        if base_hash == model_hash:
-            raise ValueError("The base and default model weights are identical.")
-        if model_parent and model_parent != base_hash:
-            raise ValueError("The default model records a different base checkpoint.")
+        model_hash, model_parent = package_model(model_run, model, {**release, "viewer_mode": model_mode})
+        archives = [model]
+        if base_run is not None:
+            base = working / f"model-base-{version}.zip"
+            base_hash, _ = package_model(base_run, base, {**release, "viewer_mode": "units"})
+            if model_hash == base_hash:
+                raise ValueError("The base and default model weights are identical.")
+            if model_parent and model_parent != base_hash:
+                raise ValueError("The default model records a different base checkpoint.")
+            archives.append(base)
 
         checksums = working / "SHA256SUMS.txt"
-        archives = (model, base)
         lines = [f"{sha256(path.read_bytes()).hexdigest()}  {path.name}" for path in archives]
         checksums.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
         return [path.replace(destination / path.name) for path in (*archives, checksums)]
@@ -88,13 +98,15 @@ def build_release(version, base_run, model_run):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version", type=release_date, help="Release version in YYYY-MM-DD format.")
-    parser.add_argument("--base-run", type=Path, required=True, help="Completed base model directory.")
     parser.add_argument("--model-run", type=Path, required=True, help="Completed directory for the default model.")
+    parser.add_argument("--model-mode", choices=("units", "segment"), default="units",
+                        help="Default viewer mode for the released model.")
+    parser.add_argument("--base-run", type=Path, help="Optional completed base model directory.")
     args = parser.parse_args()
     try:
-        for artifact in build_release(args.version, args.base_run, args.model_run):
+        for artifact in build_release(args.version, args.model_run, model_mode=args.model_mode, base_run=args.base_run):
             print(artifact)
-    except (OSError, ValueError, KeyError) as error:
+    except (OSError, ValueError, KeyError, CalledProcessError) as error:
         parser.exit(1, f"{error}\n")
 
 
