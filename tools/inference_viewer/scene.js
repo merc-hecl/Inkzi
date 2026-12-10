@@ -285,8 +285,10 @@ export function createInkLayer(canvas) {
   return {
     configure(next) {
       scene = next;
-      cached.width = canvas.width;
-      cached.height = canvas.height;
+      if (cached.width !== canvas.width || cached.height !== canvas.height) {
+        cached.width = canvas.width;
+        cached.height = canvas.height;
+      }
       dry.setTransform(cached.width / scene.width, 0, 0, cached.height / scene.height, 0, 0);
       ctx.imageSmoothingQuality = "high";
       reset();

@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 
 STATIC = Path(__file__).resolve().parent
+STREAM_TYPE = "application/x-ndjson"
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
@@ -60,6 +61,44 @@ class ViewerHandler(BaseHTTPRequestHandler):
         body = json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")
         self.send_payload(status, "application/json; charset=utf-8", body)
 
+    def send_generation_stream(self, stream, text, options):
+        started = False
+
+        def emit(event):
+            nonlocal started
+            line = json.dumps(event, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n"
+            if not started:
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", STREAM_TYPE + "; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.close_connection = True
+                self.end_headers()
+                started = True
+            self.wfile.write(line.encode("utf-8"))
+            self.wfile.flush()
+
+        try:
+            with self.inference_lock:
+                stream(text, emit, **options)
+            emit({"type": "done"})
+            return
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except ValueError as error:
+            status, message = HTTPStatus.BAD_REQUEST, str(error)
+        except Exception:
+            traceback.print_exc()
+            status, message = HTTPStatus.INTERNAL_SERVER_ERROR, "推理失败，请查看服务日志。"
+
+        try:
+            if started:
+                emit({"type": "error", "error": message})
+            else:
+                self.send_json(status, {"error": message})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def do_GET(self):
         path = urlsplit(self.path).path
         if path == "/api/options":
@@ -100,6 +139,10 @@ class ViewerHandler(BaseHTTPRequestHandler):
                 if not self.capabilities["sampling"]:
                     raise ValueError("当前模型不提供采样控制。")
                 options["sampling"] = sampling_options(data["sampling"])
+            stream = getattr(self.generate, "stream", None)
+            if stream is not None and self.headers.get("Accept") == STREAM_TYPE:
+                self.send_generation_stream(stream, text, options)
+                return
             with self.inference_lock:
                 items = self.generate(text, **options)
         except ValueError as error:

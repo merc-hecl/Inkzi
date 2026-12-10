@@ -24,6 +24,7 @@ const inkLayer = createInkLayer(canvas);
 const drawPencil = createPencil(element("pen"));
 const sound = createWritingSound();
 const storageKey = "inkzi.viewer.v1";
+const streamType = "application/x-ndjson";
 
 let settings = settingsFrom();
 let writerPreference = "";
@@ -139,11 +140,11 @@ function writtenText() {
 
 function syncControls() {
   const hasInk = Boolean(scene.bounds);
-  const playing = frame !== null;
+  const playing = frame !== null || Boolean(request?.live && request.autoplay && !reducedMotion.matches);
   workspace.dataset.writing = String(playing || Boolean(request));
   element("rewrite").disabled = Boolean(request) || !sections.length;
   element("replay").disabled = playButton.disabled = progress.disabled = !hasInk;
-  exportButton.disabled = !hasInk || exporting;
+  exportButton.disabled = !hasInk || exporting || Boolean(request?.presented);
   const action = playing ? "暂停" : (position > 0 && position < scene.duration ? "继续" : "播放");
   playButton.dataset.playing = String(playing);
   playButton.setAttribute("aria-label", action);
@@ -182,10 +183,13 @@ function placeEditor() {
 }
 
 function resizeScene(next, time) {
+  const resized = next.width !== scene?.width || next.height !== scene?.height;
   scene = next;
-  paper.style.height = scene.height + "px";
-  paintPaper(fitCanvas(background, scene.width, scene.height), scene, settings.paper);
-  fitCanvas(canvas, scene.width, scene.height);
+  if (resized) {
+    paper.style.height = scene.height + "px";
+    paintPaper(fitCanvas(background, scene.width, scene.height), scene, settings.paper);
+    fitCanvas(canvas, scene.width, scene.height);
+  }
   inkLayer.configure(scene);
   position = clamp(time, 0, scene.duration);
   placeEditor();
@@ -211,12 +215,15 @@ function drawParkedPencil() {
 function draw() {
   if (!scene) return;
   const playing = frame !== null && position < scene.duration;
-  const writing = playing && position < (scene.actions.at(-1)?.end ?? 0);
+  const lastAction = scene.actions.at(-1);
+  const writing = playing && position < (lastAction?.end ?? 0);
+  const waiting = request?.live && request.autoplay && !reducedMotion.matches && position >= lastAction?.end;
   const top = paperWindow.scrollTop, height = paperWindow.clientHeight;
   const draft = reducedMotion.matches ? null : { top, height, color: workspace.style.getPropertyValue("--paper-ui") };
   inkLayer.draw(position, settings, !playing && position === scene.duration, draft);
-  const pose = writing ? penAt(scene, position) : { type: "rest", point: [scene.editor.x, scene.editor.y] };
-  if (writing) drawPencil(pose, scene.width, settings.ink.color, top, height);
+  const pose = writing ? penAt(scene, position) : waiting ? { ...penAt(scene, lastAction.end), type: "pause" }
+    : { type: "rest", point: [scene.editor.x, scene.editor.y] };
+  if (writing || waiting) drawPencil(pose, scene.width, settings.ink.color, top, height);
   else drawParkedPencil();
   sound.update(pose, scene.width);
   const played = scene.duration ? Math.round(position / scene.duration * 1000) : 0;
@@ -253,41 +260,95 @@ function tick(now) {
 
 function play(restart = false) {
   if (!scene.duration) return;
+  if (request) request.autoplay = true;
   stop();
   if (reducedMotion.matches) {
     position = scene.duration;
   } else {
-    if (restart || position >= scene.duration) position = 0;
-    frame = requestAnimationFrame(tick);
+    if (restart || (position >= scene.duration && !request?.live)) position = 0;
+    if (position < scene.duration) frame = requestAnimationFrame(tick);
   }
   syncControls();
   draw();
 }
 
-function checkedItems(raw) {
-  if (!Array.isArray(raw) || !raw.length) throw new Error("推理服务没有返回书写结果。");
-  for (const item of raw) {
-    if (item?.kind === "break") continue;
-    if (!item || typeof item.text !== "string") throw new Error("推理服务返回了无效的书写单元。");
-    if (item.kind === "space" || item.kind === "literal") continue;
-    if (item.kind !== "ink" || !Number.isFinite(item.advance) || item.advance <= 0 ||
-        !Array.isArray(item.strokes) || !item.strokes.some((stroke) => Array.isArray(stroke) && stroke.length) ||
-        !item.strokes.every((stroke) => Array.isArray(stroke) && stroke.every((point) =>
-          Array.isArray(point) && point.length === 2 && point.every(Number.isFinite)))) {
-      throw new Error("推理服务返回了无效笔迹。");
-    }
-  }
-  return raw;
+function validPoints(points) {
+  return Array.isArray(points) && points.every((point) =>
+    Array.isArray(point) && point.length === 2 && point.every(Number.isFinite));
 }
 
-async function generate(text, options, signal) {
+function checkedItem(item) {
+  if (item?.kind === "break") return item;
+  if (!item || typeof item.text !== "string") throw new Error("推理服务返回了无效的书写单元。");
+  if (item.kind === "space" || item.kind === "literal") return item;
+  if (item.kind !== "ink" || !Number.isFinite(item.advance) || item.advance <= 0 ||
+      !Array.isArray(item.strokes) || !item.strokes.some((stroke) => stroke?.length) ||
+      !item.strokes.every(validPoints)) {
+    throw new Error("推理服务返回了无效笔迹。");
+  }
+  return item;
+}
+
+async function generate(text, options, signal, onProgress) {
   const response = await fetch("/api/generate", {
-    method: "POST", headers: { "Content-Type": "application/json" },
+    method: "POST", headers: { "Content-Type": "application/json", Accept: streamType },
     body: JSON.stringify({ text, ...options }), signal,
   });
-  const payload = await response.json();
-  if (!response.ok) throw new Error(payload.error || "推理失败。");
-  return checkedItems(payload.items);
+  if (!response.ok || response.headers.get("Content-Type")?.split(";")[0] !== streamType) {
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || "推理失败。");
+    if (!Array.isArray(payload.items) || !payload.items.length) throw new Error("推理服务没有返回书写结果。");
+    return payload.items.map(checkedItem);
+  }
+
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  const completed = [];
+  let buffer = "", live = null;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) throw new Error("笔迹传输中断，请重试。");
+      buffer += value;
+      let start = 0, end;
+      while ((end = buffer.indexOf("\n", start)) !== -1) {
+        const event = JSON.parse(buffer.slice(start, end));
+        start = end + 1;
+        switch (event.type) {
+          case "start":
+            if (live || typeof event.text !== "string") throw new Error("推理服务返回了无效的书写单元。");
+            live = { kind: "preview", text: event.text, fit: event.fit, strokes: [] };
+            break;
+          case "points": {
+            const { stroke, points } = event;
+            if (!live || !Number.isInteger(stroke) || stroke < 0 || stroke > live.strokes.length ||
+                !validPoints(points) || !points.length) throw new Error("推理服务返回了无效笔迹。");
+            if (stroke === live.strokes.length) live.strokes.push([]);
+            live.strokes[stroke].push(...points);
+            break;
+          }
+          case "item":
+            completed.push(checkedItem(event.item));
+            live = null;
+            break;
+          case "discard":
+            live = null;
+            break;
+          case "done":
+            if (live || !completed.length) throw new Error("推理服务没有返回完整笔迹。");
+            return completed;
+          case "error":
+            throw new Error(event.error || "推理失败。");
+          default:
+            throw new Error("推理服务返回了未知的笔迹消息。");
+        }
+      }
+      buffer = buffer.slice(start);
+      if (start) onProgress(completed, live);
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
 }
 
 function flatten(segments) {
@@ -312,7 +373,8 @@ async function write(rewrite = false) {
   const separator = oldText && !/\s$/.test(oldText) && !/^\s/.test(text) ? " " : "";
   const entries = rewrite ? sections : [{ text, separator, offset }];
   const controller = new AbortController();
-  const pending = { controller, queued: false, draft: rewrite ? null : { scrollTop: paperInput.scrollTop } };
+  const pending = { controller, queued: false, autoplay: true, redraw: null, presented: false,
+    draft: rewrite ? null : { scrollTop: paperInput.scrollTop } };
   const options = {};
   if (writer.value) options.writer = writer.value;
   if (available.sampling) {
@@ -329,37 +391,80 @@ async function write(rewrite = false) {
   placeEditor();
   syncControls();
 
-  let success = false;
-  try {
-    const generated = [];
-    for (const segment of entries) {
-      const ink = await generate(segment.text, options, controller.signal);
-      generated.push({ ...segment, ink });
-    }
+  const before = { items, offset, position, scrollTop: paperWindow.scrollTop };
+  const prefix = rewrite ? [] : sections;
+  const nextOffset = rewrite ? offset : { x: 0, y: 0 };
+  const generated = [];
+  let preview = null;
+
+  function present() {
+    pending.redraw = null;
     if (request !== pending) return;
-    const nextSections = rewrite ? generated : sections.concat(generated);
+    const partial = preview ? preview.ink.concat(preview.live?.strokes.length ? [preview.live] : []) : [];
+    if (!pending.presented && !generated.length && !partial.some((item) => item.strokes?.length || item.kind === "literal")) return;
+    const nextSections = prefix.concat(generated);
+    if (partial.length) nextSections.push({ ...preview.segment, ink: partial });
     const nextItems = flatten(nextSections);
-    const nextOffset = rewrite ? offset : { x: 0, y: 0 };
     const next = layout(canvas.getContext("2d"), nextItems, paper.clientWidth, paperWindow.clientHeight, nextOffset);
-    const start = rewrite ? 0 : position;
-    stop();
+    const first = !pending.presented;
+    pending.live = Boolean(preview?.live?.strokes.length);
+    let start = first && rewrite ? 0 : position;
+    if (first && pending.live && pending.autoplay && (rewrite || position >= scene.duration)) {
+      const from = rewrite ? 0 : scene.actions.length;
+      const firstStroke = next.actions.find((action, index) => index >= from && action.kind === "ink");
+      if (firstStroke) start = firstStroke.contact;
+    }
+    if (first && rewrite) {
+      stop();
+      paperWindow.scrollTop = 0;
+    }
+    pending.presented = true;
     pending.draft = null;
-    sections = nextSections;
     items = nextItems;
     offset = nextOffset;
-    if (rewrite) paperWindow.scrollTop = 0;
-    resizeScene(next, reducedMotion.matches ? next.duration : start);
+    resizeScene(next, reducedMotion.matches && pending.autoplay ? next.duration : start);
+    if (pending.autoplay && frame === null && position < scene.duration) play();
+  }
+
+  function schedulePresent() {
+    if (pending.redraw === null && request === pending) pending.redraw = requestAnimationFrame(present);
+  }
+
+  let success = false;
+  try {
+    for (const segment of entries) {
+      const ink = await generate(segment.text, options, controller.signal, (ink, live) => {
+        preview = { segment, ink, live };
+        schedulePresent();
+      });
+      if (request !== pending) return;
+      preview = null;
+      generated.push({ ...segment, ink });
+      schedulePresent();
+    }
+    if (pending.redraw !== null) cancelAnimationFrame(pending.redraw);
+    present();
+    sections = prefix.concat(generated);
     const count = items.filter((item) => item.kind === "ink").length;
     canvas.setAttribute("aria-label", "手写轨迹 " + writtenText().slice(0, 260));
     message(count ? "已生成 " + count + " 个书写单元" : "已排版文字");
-    if (!reducedMotion.matches && next.duration > start) play();
     success = true;
   } catch (error) {
     if (request === pending) {
+      if (pending.presented) {
+        stop();
+        pending.live = false;
+        items = before.items;
+        offset = before.offset;
+        const restored = layout(canvas.getContext("2d"), items, paper.clientWidth, paperWindow.clientHeight, offset);
+        resizeScene(restored, before.position);
+        paperWindow.scrollTop = before.scrollTop;
+      }
       if (!rewrite) paperInput.value = text + (paperInput.value ? " " + paperInput.value : "");
       message(error.message || "推理失败。", true);
     }
   } finally {
+    if (pending.redraw !== null) cancelAnimationFrame(pending.redraw);
     if (request === pending) {
       request = null;
       syncControls();
@@ -451,8 +556,13 @@ element("reset-settings").addEventListener("click", resetSettings);
 exportButton.addEventListener("click", exportPng);
 element("replay").addEventListener("click", () => play(true));
 playButton.addEventListener("click", () => {
-  if (frame === null) play();
-  else { stop(); syncControls(); draw(); }
+  if (playButton.dataset.playing !== "true") play();
+  else {
+    if (request) request.autoplay = false;
+    stop();
+    syncControls();
+    draw();
+  }
 });
 writer.addEventListener("change", () => { writerPreference = writer.value; save(); });
 paper.addEventListener("click", () => {
@@ -486,6 +596,7 @@ paperInput.addEventListener("keydown", (event) => {
   }
 });
 progress.addEventListener("input", () => {
+  if (request) request.autoplay = false;
   stop();
   position = Number(progress.value) / 1000 * scene.duration;
   syncControls();

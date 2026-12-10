@@ -350,7 +350,7 @@ class InkTransformer(nn.Module):
         return self.decode(text, bos, eos, pad, limit, prefix=prefix, layout=layout, glyph=glyph)
 
     @torch.inference_mode()
-    def decode(self, text, bos, eos, pad, limit, *, prefix=(), layout=None, glyph=None, sample=None):
+    def decode(self, text, bos, eos, pad, limit, *, prefix=(), layout=None, glyph=None, sample=None, on_tokens=None):
         if layout is not None and not self.config.layout_slots:
             raise ValueError("a supplied layout requires an enabled stroke planner")
         limit = min(limit, self.config.max_strokes)
@@ -445,6 +445,11 @@ class InkTransformer(nn.Module):
             token = token.masked_fill(done[:, None], pad)
             generated[:, step - len(prefix)] = token[:, 0]
             done |= token[:, 0] == eos
+            if on_tokens is not None:
+                tokens = token[:, 0].tolist()
+                on_tokens(tokens)
+                if batch == 1 and tokens[0] == eos:
+                    return generated[:, :step + 1 - len(prefix)]
             if (step % 16 == 0 or step + 1 == limit) and done.all().item():
                 return generated[:, :step + 1 - len(prefix)]
         return generated

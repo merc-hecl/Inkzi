@@ -65,35 +65,56 @@ class DirectCurve:
         return None, 0, 0
 
     def strokes(self, tokens):
-        paths = []
-        state = "start"
-        pos = np.zeros(2, dtype=np.int64)
-        origin = pos.copy()
-        shape = None
-        new_contact = False
+        decoder = CurveDecoder(self)
         for token in tokens:
-            if not 0 <= token < self.pad:
-                return [np.asarray(p) / self.grid for p in paths], False
-            for t in self.symbols[token]:
-                state, dx, dy = self.step(state, t)
-                if state is None:
-                    return [np.asarray(p) / self.grid for p in paths], False
-                pos += (dx, dy)
-                if t == 1:
-                    new_contact = True
-                elif 259 <= t < 355:
-                    shape = self.curves[t - 259]
-                elif state == "ink":
-                    if new_contact:
-                        paths.append([pos.copy()])
-                        new_contact = False
-                    else:
-                        d = pos - origin
-                        if shape is not None:
-                            u = np.arange(1, 8) / 8
-                            paths[-1].extend(origin + (u + shape[1:-1, 0])[:, None] * d
-                                             + shape[1:-1, 1, None] * np.array([-d[1], d[0]]))
-                        paths[-1].append(pos.copy())
-                    origin = pos.copy()
-                    shape = None
-        return [np.asarray(p) / self.grid for p in paths], bool(paths) and state == "end"
+            decoder.push(token)
+            if decoder.state is None:
+                break
+        return decoder.strokes()
+
+
+class CurveDecoder:
+    def __init__(self, curve):
+        self.curve = curve
+        self.paths = []
+        self.state = "start"
+        self.pos = np.zeros(2, dtype=np.int64)
+        self.origin = self.pos.copy()
+        self.shape = None
+        self.new_contact = False
+
+    def push(self, token):
+        if not 0 <= token < self.curve.pad:
+            self.state = None
+            return
+        for symbol in self.curve.symbols[token]:
+            self.state, dx, dy = self.curve.step(self.state, symbol)
+            if self.state is None:
+                return
+            self.pos += (dx, dy)
+            if symbol == 1:
+                self.new_contact = True
+            elif 259 <= symbol < 355:
+                self.shape = self.curve.curves[symbol - 259]
+            elif self.state == "ink":
+                self.add_point()
+
+    def add_point(self):
+        point = self.pos.copy()
+        if self.new_contact:
+            self.paths.append([point])
+            self.new_contact = False
+        else:
+            if self.shape is not None:
+                dx, dy = delta = self.pos - self.origin
+                middle = self.origin + (np.arange(1, 8) / 8 + self.shape[1:-1, 0])[:, None] * delta
+                self.paths[-1].extend(middle + self.shape[1:-1, 1, None] * np.array([-dy, dx]))
+            self.paths[-1].append(point)
+        self.origin = point
+        self.shape = None
+
+    def points(self, points):
+        return np.asarray(points) / self.curve.grid
+
+    def strokes(self):
+        return [self.points(path) for path in self.paths], bool(self.paths) and self.state == "end"

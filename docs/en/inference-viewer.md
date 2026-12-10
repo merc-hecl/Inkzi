@@ -12,7 +12,7 @@ Omit `archive_dir` to load the local 2026-12-09 model. Extract its ZIP into `out
 
 ## Use the viewer
 
-Type or paste text on the page. Press Enter to generate handwriting or Shift+Enter to add a line break to the draft. If the draft is empty, Enter moves the pen to the start of the next line and the arrow keys move the pen. Use the controls at the bottom to pause or replay. Drag the slider to move through the recording. [Open the viewer](http://127.0.0.1:8765/)
+Type or paste text on the page. Press Enter to generate handwriting or Shift+Enter to add a line break to the draft. The released models start drawing as soon as the first points arrive for a character or a longer passage. If the draft is empty, Enter moves the pen to the start of the next line and the arrow keys move the pen. Use the controls at the bottom to pause or replay. Drag the slider to move through the recording. [Open the viewer](http://127.0.0.1:8765/)
 
 In **模型** (Model), you can select a writer, choose one at random, adjust the temperature and Top K, or regenerate the page. By default, the viewer leaves the writer unspecified and uses a temperature of 0. Use a fixed seed to reproduce sampling with the same input, weights, and device.
 
@@ -48,6 +48,16 @@ The viewer sends `POST /api/generate` with the body `{"text":"..."}`. The server
 ```
 
 Each stroke in an `ink` item is an ordered sequence of two-dimensional points. The pen lifts between strokes. The coordinates and `advance` use em units. The `x` axis points right, the `y` axis points down, and the baseline is `y=0`. The `advance` value gives the item's width in the layout. An item can contain a character, a word, or a generated segment.
+
+The viewer sends `Accept: application/x-ndjson` to request streaming. Adapters can provide `stream(text, emit, **options)` as `generate.stream`. The server sends one JSON object per line. Each event has a `type` field.
+
+- `start` opens a writing item with its `text` and segmentation type `fit`.
+- `points` appends `points` in the model's em coordinates to a zero-based `stroke`. The stream sends points once their coordinates are complete.
+- `item` carries the finished writing item in `item`. The viewer fits it to the layout using its final dimensions. Spaces and line breaks arrive as `item` events.
+- `discard` removes the unfinished preview before a retry with shorter segments.
+- `done` ends the request. After the response starts, a failure arrives as an `error` event with an `error` field.
+
+The server sends a complete JSON response when the caller omits the streaming header or the adapter only provides `generate(text)`. For reproducible sampling with a fixed seed, use the same response mode. Streaming generates items in writing order, while complete JSON responses use batches.
 
 The adapter can set attributes on the returned function. The viewer reads them through `GET /api/options` to decide which controls to show.
 

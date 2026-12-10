@@ -10,7 +10,7 @@ uv run --no-sync python tools/inference_viewer/serve.py --option "archive_dir=RU
 
 ## 操作
 
-在纸面输入或粘贴文字，按 Enter 生成笔迹。按 Shift+Enter 在草稿中换行。草稿为空时，按 Enter 移到下一行行首，按方向键移笔。纸面底部可暂停、重播和拖动进度。 [Inkzi 笔迹预览](http://127.0.0.1:8765/)
+在纸面输入或粘贴文字，按 Enter 生成笔迹。正式模型会边生成边播放，单字和多字都能在首批笔迹到达后开始书写。按 Shift+Enter 在草稿中换行。草稿为空时，按 Enter 移到下一行行首，按方向键移笔。纸面底部可暂停、重播和拖动进度。 [Inkzi 笔迹预览](http://127.0.0.1:8765/)
 
 「模型」默认使用不指定书写者和温度 0，也可手动指定编号、随机选择、调整温度和 Top K，或用当前参数重写整页。同一设备、同一份权重和同一段输入可用固定种子复现采样。
 
@@ -46,6 +46,16 @@ uv run --no-sync python tools/inference_viewer/serve.py --adapter my_adapter:loa
 ```
 
 `ink` 的每条笔画是按时间排列的二维点序列，笔画之间抬笔。坐标和 `advance` 以 em 为单位，`x` 向右，`y` 向下，`y=0` 为基线。`advance` 是当前书写项的排版宽度。一个书写项可以是单字、词或模型生成的完整内容片段。
+
+网页发送 `Accept: application/x-ndjson` 请求流式响应。支持流式传输的适配器在 `generate.stream` 上提供 `stream(text, emit, **options)`。服务每行发送一个 JSON 对象，`type` 表示事件。
+
+- `start` 带 `text` 和 `fit`，开始生成一个书写项。`fit` 是模型的切分类型。
+- `points` 将 `points` 追加到从零起算的 `stroke`。坐标片段齐全后才发送可绘制的点，坐标使用模型的 em 单位。
+- `item` 的 `item` 字段给出最终书写项。生成结束后按实际尺寸排版。空格和换行直接发送 `item`。
+- `discard` 撤下当前书写项的临时笔迹，然后分段重试。
+- `done` 结束请求。响应开始后的失败通过带 `error` 字段的 `error` 事件返回。
+
+未请求流式传输或适配器只提供 `generate(text)` 时，服务返回完整 JSON。配合固定种子复现时请沿用同一种响应模式，流式模式按书写顺序推理，完整 JSON 模式会批量推理。
 
 适配器可以在返回的函数上挂载以下能力，网页通过 `GET /api/options` 按需显示控制项。
 

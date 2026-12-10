@@ -26,6 +26,7 @@ def load(archive_dir=None, device="cpu", mode=None):
         raise ValueError("mode must be units or segment")
     max_segment_length = generator.model.config.max_text - 1 if mode == "segment" else None
     generate = build_text_generator(generator.vocabulary, generator.writer_ids, generator.generate_batch,
-                                    generator.validate_prompt, device, max_segment_length=max_segment_length)
+                                    generator.validate_prompt, device, max_segment_length=max_segment_length,
+                                    streaming=True)
     generate.text_characters = "".join(map(chr, generator.text_vocab.codepoints))
     return generate

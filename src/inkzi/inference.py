@@ -41,7 +41,7 @@ class InkGenerator:
         self.text_vocab.encode(label)
 
     @torch.inference_mode()
-    def generate_batch(self, labels, writer=None, sample=None):
+    def generate_batch(self, labels, writer=None, sample=None, *, on_tokens=None):
         text = self.text_vocab.batch(labels, self.device)
         if text.size(1) > self.model.config.max_text:
             self.validate_prompt(max(labels, key=len))
@@ -51,7 +51,7 @@ class InkGenerator:
         vocab = self.vocabulary
         return self.model.decode(
             self.model.pack(text, ids), vocab.bos, vocab.eos, vocab.pad,
-            self.model.config.max_strokes, sample=sample,
+            self.model.config.max_strokes, sample=sample, on_tokens=on_tokens,
         ).tolist()
 
 

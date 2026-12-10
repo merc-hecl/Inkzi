@@ -4,6 +4,7 @@ from hashlib import sha256
 
 import torch
 
+from inkzi.datasets.direct_curve import CurveDecoder
 from inkzi.rendering import INPUT, format_ink
 
 LAYOUT_KINDS = {"break", "space"}
@@ -72,10 +73,10 @@ def layout_items(items, generated):
 
 
 def build_text_generator(vocabulary, writer_ids, generate_batch, validate_prompt, device, *,
-                         literal_fallback=False, max_segment_length=None):
+                         literal_fallback=False, max_segment_length=None, streaming=False):
     writer_names = {str(index + 1): name for name, index in writer_ids.items()}
 
-    def generate_text(text, *, writer=None, sampling=None):
+    def prepare_text(text, writer, sampling):
         name = writer_names[writer] if writer is not None else None
         if max_segment_length is not None:
             items = list(segment_items(text, max_segment_length))
@@ -90,7 +91,10 @@ def build_text_generator(vocabulary, writer_ids, generate_batch, validate_prompt
         if sampling and sampling["temperature"] > 0 and sampling["top_k"] > 1:
             generator = torch.Generator(device=device).manual_seed(sampling["seed"])
             sample = (sampling["temperature"], sampling["top_k"], generator)
+        return items, prompts, name, sample
 
+    def generate_text(text, *, writer=None, sampling=None):
+        items, prompts, name, sample = prepare_text(text, writer, sampling)
         pending = []
         by_prompt = {}
 
@@ -133,6 +137,58 @@ def build_text_generator(vocabulary, writer_ids, generate_batch, validate_prompt
                 result.append(item)
         return layout_items(items, generated)
 
+    def stream_text(text, emit, *, writer=None, sampling=None):
+        items, _, name, sample = prepare_text(text, writer, sampling)
+        completed = {}
+
+        def write_item(kind, label):
+            if kind in LAYOUT_KINDS:
+                emit({"type": "item", "item": {"kind": kind, "text": label}})
+                return
+            key = kind, label
+            if key in completed:
+                emit({"type": "item", "item": completed[key]})
+                return
+
+            decoder = CurveDecoder(vocabulary.direct)
+            emit({"type": "start", "text": label, "fit": kind})
+
+            def on_tokens(tokens):
+                token, = tokens
+                if token in (vocabulary.eos, vocabulary.pad):
+                    return
+                count = len(decoder.paths)
+                last_length = len(decoder.paths[-1]) if count else 0
+                decoder.push(token)
+                if decoder.state is None:
+                    raise ValueError(f"未能生成「{label}」的有效笔迹。")
+                for stroke in range(max(0, count - 1), len(decoder.paths)):
+                    start = last_length if stroke == count - 1 else 0
+                    points = decoder.paths[stroke][start:]
+                    if points:
+                        emit({"type": "points", "stroke": stroke, "points": decoder.points(points).round(5).tolist()})
+
+            sequence, = generate_batch([label], name, sample, on_tokens=on_tokens)
+            if vocabulary.eos not in sequence:
+                parts = split_unfinished_segment(label) if kind == "segment" else []
+                if not parts:
+                    raise ValueError(f"「{label}」未生成完整笔迹。")
+                emit({"type": "discard"})
+                for part_kind, part in parts:
+                    write_item(part_kind, part)
+                return
+
+            paths, valid = decoder.strokes()
+            if not valid:
+                raise ValueError(f"未能生成「{label}」的有效笔迹。")
+            item = format_ink(label, paths, kind)
+            if sample is None:
+                completed[key] = item
+            emit({"type": "item", "item": item})
+
+        for kind, label in items:
+            write_item(kind, label)
+
     generate_text.writers = [
         {"id": writer, "label": writer, "group": WRITER_GROUPS.get(name.split(":", 1)[0], "")}
         for writer, name in writer_names.items()
@@ -140,4 +196,6 @@ def build_text_generator(vocabulary, writer_ids, generate_batch, validate_prompt
     ordered_writers = sorted(writer_ids, key=writer_ids.get)
     generate_text.writer_scope = sha256("\0".join(ordered_writers).encode("utf-8")).hexdigest()
     generate_text.sampling = True
+    if streaming:
+        generate_text.stream = stream_text
     return generate_text

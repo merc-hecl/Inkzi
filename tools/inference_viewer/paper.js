@@ -175,20 +175,29 @@ export function layout(context, items, width, viewportHeight, offset) {
         break;
     }
 
-    const isInk = item.kind === "ink";
+    const live = item.kind === "preview";
+    const isInk = live || item.kind === "ink";
     if (!isInk && item.kind !== "literal") throw new Error("推理服务返回了不支持的书写单元。");
     context.font = font;
-    const naturalWidth = isInk ? item.advance * em : context.measureText(item.text).width + .07 * em;
+    const naturalWidth = item.kind === "ink" ? item.advance * em
+      : context.measureText(item.text).width + (live ? .20 : .07) * em;
     if (!Number.isFinite(naturalWidth) || naturalWidth <= 0) throw new Error("推理服务返回了无效的书写宽度。");
     const advance = Math.min(naturalWidth, available);
     if (left > margin && left + advance > right + .01) nextLine();
     wordStart = left;
     if (isInk) {
       const scale = em * advance / naturalWidth;
+      // Live points use the model's em coordinates until the final bounds are known.
+      let pointScale = scale;
+      if (live && item.fit !== "character") {
+        const modelHeight = /\p{Script=Han}/u.test(item.text) ? .92 : .74;
+        pointScale *= (item.fit === "han" ? .82 : .65) / modelHeight;
+      }
+      const origin = left + (live ? .10 * scale : 0);
       let firstContact = null;
       for (const stroke of item.strokes) {
         if (!stroke.length) continue;
-        const points = stroke.map(([x, y]) => [left + x * scale, baseline + y * scale]);
+        const points = stroke.map(([x, y]) => [origin + x * pointScale, baseline + y * pointScale]);
         travel(points[0]);
         const action = layStroke(points, time, scale);
         firstContact ??= action.contact;
