@@ -1,22 +1,20 @@
 # Package model weights
 
-[Overview](README.md) · [Model and data licenses](model-weights.md) · [Experiment archives](experiments.md)
+[简体中文](../release.md)
 
-Run the release command from the repository root. Use `YYYY-MM-DD` for the version and point `--model-run` at a completed run. The 2026-12-09 model uses segment mode.
+Run this command from the repository root. Use `YYYY-MM-DD` for the version and point `--model-run` at a completed run. The 2026-12-09 base model release uses segment mode.
 
 ```sh
-uv run --no-sync python tools/release.py 2026-12-09 --model-run "out/2026-12-09/inkzi-real-handwriting-from-scratch/run" --model-mode segment
+uv run --no-sync python tools/release.py 2026-12-09 --model-run out/2026-12-09/inkzi-real-handwriting-from-scratch/run --model-mode segment
 ```
 
-The command saves the release files in `out/2026-12-09/release/`.
+The command writes the release files to `out/2026-12-09/release/`.
 
 | File | Contents |
 | --- | --- |
-| `model-2026-12-09.zip` | Default model weights and inference files |
+| `model-2026-12-09.zip` | Base model weights, curve vocabulary, text conditions, writer ID table, and license notices |
 | `SHA256SUMS.txt` | SHA-256 checksums for the ZIP files created by the command |
 
-Each ZIP contains `model.pt`, the inference configuration, vocabulary, writer table, and license notice. The `release` entry in `manifest.json` records the version, Git commit, whether the working tree had changes, and the default viewer mode. Commit the code before packaging so `release.source_commit` identifies the corresponding revision.
+The packaged `manifest.json` records the release version, source commit, working tree status, and default viewer mode. Use `release.source_commit` to locate the code used for packaging. For a release with separate base weights, pass `--base-run RUN` to add `model-base-YYYY-MM-DD.zip`.
 
-To include a base model in the same release, pass `--base-run RUN`. This adds `model-base-YYYY-MM-DD.zip`.
-
-Extract the model ZIP and pass its directory to `--run` on the command line or `archive_dir` in the viewer. [Run a model](README.md#quick-start)
+Extract the ZIP and pass `model-2026-12-09/` to the inference command with `--run` or to the web viewer with `archive_dir`. [Run the model](README.md#quick-start) · [Model files and data licenses](model-weights.md)

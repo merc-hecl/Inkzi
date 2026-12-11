@@ -1,29 +1,31 @@
 # 笔迹预览
 
-安装依赖后，在仓库根目录启动服务。将 `RUN` 换成模型目录，可以使用绝对路径或相对路径。 [环境与快速开始](../README.md#快速开始)
+将 2026-12-09 发布包解压到仓库根目录，再启动服务。`archive_dir` 接受模型目录的绝对路径或相对路径。给包含空格的 `archive_dir=路径` 参数加引号。 [安装依赖与下载模型](../README.md#快速开始)
 
 ```sh
-uv run --no-sync python tools/inference_viewer/serve.py --option "archive_dir=RUN"
+uv run --no-sync python tools/inference_viewer/serve.py --option archive_dir=model-2026-12-09
 ```
 
-省略 `archive_dir` 时，服务加载本地 2026-12-09 正式模型。可将 ZIP 解压到 `out/2026-12-09/release/`，也可保留原训练归档供服务加载。使用标准字形书写者 `1312` 时，请加载 2026-12-07 版。 [模型说明](model-weights.md#模型)
+省略 `archive_dir` 时，服务先查找 `out/2026-12-09/release/model-2026-12-09/`，再查找 `out/2026-12-09/inkzi-real-handwriting-from-scratch/run/`。 [模型文件](model-weights.md#模型)
 
 ## 操作
 
-在纸面输入或粘贴文字，按 Enter 生成笔迹。正式模型会边生成边播放，单字和多字都能在首批笔迹到达后开始书写。按 Shift+Enter 在草稿中换行。草稿为空时，按 Enter 移到下一行行首，按方向键移笔。纸面底部可暂停、重播和拖动进度。 [Inkzi 笔迹预览](http://127.0.0.1:8765/)
+在纸面输入或粘贴文字，按 Enter 生成笔迹。预览在收到首批笔迹点后开始播放。按 Shift+Enter 在草稿中换行。草稿为空时，按 Enter 移到下一行行首，按方向键移笔。纸面底部可暂停、重播和拖动进度。 [Inkzi 笔迹预览](http://127.0.0.1:8765/)
 
-「模型」默认使用不指定书写者和温度 0，也可手动指定编号、随机选择、调整温度和 Top K，或用当前参数重写整页。同一设备、同一份权重和同一段输入可用固定种子复现采样。
+「模型」默认使用匿名书写者条件和温度 0。可以手动指定书写者编号、随机选择、调整温度和 Top K，或用当前参数重写整页。同一设备、同一份权重和同一段输入可用固定种子复现采样。
 
 「纸张」可选纸型和纸色，「墨水」可选墨色和笔画宽度。浏览器会记住这三组设置，也可以恢复默认。右上角「导出 PNG」保存当前纸张和完整笔迹，适用于暂停在任意进度时。
 
-2026-12-09 版默认整段生成。逐项模式将连续英文字母作为一个单元，汉字、数字和标点逐个生成。两种模式都按空格和换行排版。在「设置 → 模型」下可展开查看当前词表。页面会指出输入中超出词表的字符。
+在「设置」的「模型」中可展开查看当前词表。页面会指出输入中超出词表的字符。
 
 ## 推理选项
 
-在 GPU 上推理时加 `--option device=cuda`。发布包会指定默认模式。可用 `--option mode=segment` 或 `--option mode=units` 显式切换。整段模式按行生成，超过文本窗口时自动拆段。若某段用完笔迹窗口仍未结束，服务会在可用的字词边界拆短后重试。拆分时优先保留完整英文词。
+2026-12-09 发布包默认使用 `segment` 整段模式。服务以换行划分文本，保留段内的普通空格，超过 95 个码点时自动拆段。若生成用完笔迹窗口仍未结束，服务会在可用的字词边界拆短后重试。拆分时优先保留完整英文词。
+
+`units` 逐项模式将连续英文字母作为一个单元，汉字、数字和标点逐个生成。空格和换行由网页排版。用 `--option mode=units` 切换逐项生成，用 `--option mode=segment` 指定整段生成。在 CUDA 设备上推理时加 `--option device=cuda`。
 
 ```powershell
-uv run --no-sync python tools/inference_viewer/serve.py --port 8770 --option "archive_dir=RUN" --option mode=segment
+uv run --no-sync python tools/inference_viewer/serve.py --port 8770 --option archive_dir=model-2026-12-09 --option mode=units
 ```
 
 ## 接入新的推理模型

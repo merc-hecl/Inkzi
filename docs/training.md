@@ -1,72 +1,70 @@
 # 训练 Inkzi
 
-先安装依赖，再按各来源的条款取得数据。Windows x64 的 uv 配置使用 CUDA 12.8 版 PyTorch。以下命令从仓库根目录运行。 [环境与快速开始](../README.md#快速开始) · [数据许可](model-weights.md)
+2026-12-09 基础模型从随机权重开始训练。中文单字、英文单词、短语、短句和原始整行共用文字条件、曲线词表和自回归解码器。 [模型结构](../README.md#模型结构)
 
 ## 数据来源与划分
 
-- **CASIA POT**。OLHWDB 1.0–1.2 的单字轨迹按官方训练包和测试包保存为六个 Parquet 分片，记录 Unicode 标签、书写者、原始文件与字节偏移。 [CASIA 数据说明](https://nlpr.ia.ac.cn/databases/handwriting/Download.html)
-- **CASIA WPTT**。OLHWDB 2.0–2.2 的行轨迹保留页号、行号和原始笔画顺序。清理时跳过带有未转写字符标记的行，原始整数坐标按 0.1 的单位解释。 [CASIA 数据说明](https://nlpr.ia.ac.cn/databases/handwriting/Download.html)
-- **DeepWriting Extended**。保留来源、书写者、转写及可用的词和字符标注。由整行派生的词样本保留父样本 ID，并使用归属明确的完整笔画。 [DeepWriting 项目和数据条款](https://ait.ethz.ch/deepwriting)
+| 来源 | 训练样本 | 划分 |
+| --- | --- | --- |
+| CASIA-OLHWDB 1.0 至 1.2 的 POT | 汉字、字母、数字和符号的独立笔迹 | 使用六个官方训练包和测试包。 [CASIA 数据说明](https://nlpr.ia.ac.cn/databases/handwriting/Download.html) |
+| CASIA-OLHWDB 2.0 至 2.2 的 WPTT | 原始行和从行内裁出的中文短段 | 保留官方测试行和原验证行。短段继承父行划分。 [CASIA 数据说明](https://nlpr.ia.ac.cn/databases/handwriting/Download.html) |
+| DeepWriting Extended | DeepWriting 和 IAM-OnDB 子集中的单词、相邻词短段及原始行 | 延用按书写者划分的训练、验证和测试集。由行派生的词和短段跟随父行。 [DeepWriting 数据](https://ait.ethz.ch/deepwriting) · [IAM-OnDB 数据](https://fki.tic.heia-fr.ch/databases/iam-on-line-handwriting-database) |
 
-转换保留原始的书写者和切分。2026-12-09 正式模型用全部六个 POT 包、WPTT 的训练行和裁切短句，以及 DeepWriting Extended 与 IAM-OnDB 的真人笔迹。WPTT 保留官方测试行，英文按书写者留出测试数据。训练缓存、采样计划和一次性脚本留在 `out/2026-12-09/inkzi-real-handwriting-from-scratch/`。 [训练与评估记录](../progess.md#2026-12-09--真人单元短句与整行从零训练)
+中文短段裁自同一行中时间相邻的完整笔画，并用识别结果核对原转写。英文短段按词和笔迹点位的对应关系裁出连续的 2 至 4 词，保留完整笔画。每条样本保留书写者和原始笔画顺序。派生样本还记录父行 ID 和裁切范围。
+
+WPTT 测试集含 10,061 条整行和由这些行裁出的 1,991 条短段。204 位 WPTT 测试书写者也出现在 POT 单字训练池。英文测试集按书写者留出 4,848 个单词、5,657 条短段和 1,025 条整行。ICDAR 2013、UJI Pen Characters 2 和 UNIPEN 整词子集另作外测。 [ICDAR 2013 联机单字](https://nlpr.ia.ac.cn/databases/handwriting/Download.html#download-competition-test-data) · [UJI Pen Characters 2](https://archive.ics.uci.edu/dataset/177/uji+pen+characters+version+2) · [UNIPEN](https://zenodo.org/records/1195803)
+
+## 采样与训练配置
+
+曲线词表在训练集的 10,000 条独立书写样本上重新拟合。每条训练序列对应一段真实笔迹，模型在序列结束时预测收笔。曲线编码使用每 em 96 格的坐标网格和 0.012 em 的误差阈值。文本码点词表与书写者编号也从训练集建立。 [曲线编码](../src/inkzi/datasets/curve_tokens.py) · [文字条件](../src/inkzi/datasets/text_conditions.py)
+
+采样计划按每组目标 token 的配额分配重复次数。每轮覆盖全部 4,070,048 条轨迹，含重复采样共 5,884,068 条序列和 483,926,840 个目标 token。
+
+| 训练分组 | 独立轨迹 | 目标 token 配额 | 每轮曝光次数 |
+| --- | ---: | ---: | ---: |
+| 中文单字及 POT 其他字符 | 3,912,017 | 44% | 1 |
+| 英文单词 | 47,662 | 14% | 25 至 26 |
+| 中文短段 | 7,315 | 4% | 20 至 21 |
+| 英文短段 | 56,939 | 10% | 6 至 7 |
+| 中文整行 | 35,759 | 18% | 2 至 3 |
+| 英文整行 | 10,356 | 10% | 16 至 17 |
+
+全量训练三轮，共 19,737 次优化更新和 1,451,780,520 个目标 token。每次更新使用 73,728 个 token 的预算，学习率预热 100 步。Muon 参数组峰值学习率为 0.04，AdamW 参数组为 0.006。第 2 轮遇到显存不足后，从第 1 轮权重恢复并重新初始化优化器，微批预算从 24,576 调至 12,288 token。 [训练记录](../progess.md#2026-12-09--真人单元短句与整行从零训练)
 
 ## 训练流程
 
-下列命令重建单元基线。单个汉字、英文整词、数字和词表内的符号共用曲线词表和自回归解码器。文字查训练集码点词表，汉字的有序 IDS 拆分与整字向量融合。
+完整数据、准备脚本和训练入口位于本地归档 `out/2026-12-09/inkzi-real-handwriting-from-scratch/`。复跑需要归档中引用的本地数据和辅助脚本，以及 CUDA 环境。Windows x64 的 uv 配置使用 CUDA 12.8 版 PyTorch。 [安装依赖](../README.md#快速开始) · [数据许可](model-weights.md)
 
-| 环节 | 代码 |
-| --- | --- |
-| 转换、训练集准备、归一化 | [convert.py](../src/inkzi/datasets/convert.py)、[training_pool.py](../src/inkzi/datasets/training_pool.py) 和 [normalization.py](../src/inkzi/datasets/normalization.py) |
-| 曲线词表拟合、轨迹编码 | [curve_tokens.py](../src/inkzi/datasets/curve_tokens.py) 和 [原生编码源码](../src/inkzi/datasets/native/) |
-| 笔迹缓存、文字词表及 IDS | [unit_cache.py](../src/inkzi/datasets/unit_cache.py) 和 [text_conditions.py](../src/inkzi/datasets/text_conditions.py) |
-| 采样、模型与训练 | [sampling_plan.py](../src/inkzi/sampling_plan.py)、[model.py](../src/inkzi/model.py) 和 [train.py](../src/inkzi/train.py) |
-| 命令行推理与网页 | [inference.py](../src/inkzi/inference.py) 和 [inference_viewer](../tools/inference_viewer/) |
-
-### 转换与归一化
-
-将六个 POT 包和 DeepWriting Extended 解压到 `data/raw/`。把 `RAW`、`TRAIN_RAW`、`NORMALIZED` 等大写占位符替换成输出目录。`RAW` 只放下列训练来源的 Parquet，外测数据使用独立目录。
+在仓库根目录运行以下命令，检查 WPTT 和英文编码分片及打包后的训练缓存。缓存通过校验后直接复用。
 
 ```powershell
-foreach ($pack in 'Pot1.0Train', 'Pot1.0Test', 'Pot1.1Train', 'Pot1.1Test', 'Pot1.2Train', 'Pot1.2Test') {
-    uv run python -m inkzi.datasets.convert pot "data/raw/$pack" --out "RAW/$pack.parquet"
-}
-uv run python -m inkzi.datasets.convert deepwriting data/raw/extended_dataset --out RAW/deepwriting.parquet
-uv run python -m inkzi.datasets.training_pool RAW --out TRAIN_RAW
-uv run python -m inkzi.datasets.normalization fit TRAIN_RAW --samples-per-writer 64 --seed 1729 --variant writer+line --out CODEC/normalization.json
-uv run python -m inkzi.datasets.normalization apply TRAIN_RAW --profile CODEC/normalization.json --out NORMALIZED
+$archive = 'out/2026-12-09/inkzi-real-handwriting-from-scratch'
+uv run --no-sync python "$archive/corpus.py" wptt
+uv run --no-sync python "$archive/corpus.py" english
+uv run --no-sync python "$archive/pack_corpus.py"
 ```
 
-`training_pool` 保留单字符和整词轨迹，将其合并到 `train`，并在 `source_split` 记录原划分。若要沿用原有作者划分，直接用 `RAW` 做归一化和后续编码。归一化 `fit` 从训练切分估计尺度，`apply` 保存每条轨迹的逆变换参数。行轨迹可通过 `convert wptt` 单独转换。
+`prepared/cache/` 包含笔迹 token、文本条件和书写者表。`prepared/sampling-plan.npz` 保存逐样本的曝光计划。用 `prepared/exposure.json` 和 `prepared/holdouts.json` 核对采样配额与留出划分。用 `prepared/real-provenance.parquet` 查询打包后的英文与 WPTT 样本对应的父行和裁切范围。POT 样本来源保存在六个编码分片中。 [归档索引](experiments.md)
 
-### 拟合曲线词表与编码
-
-曲线词表使用 96 格/em 网格和 0.012 em 误差阈值。启用 `--all-units` 后，`fit` 从训练切分按汉字、英文整词、独立英文字母、数字和其他单字符分组采样，拟合曲线模板、位移表和常见 token 短语。`encode` 对各切分使用同一词表，保留所有有效单字符和整词，并记录词表指纹。
-
-Windows 上用 MinGW-w64 的 `g++` 编译。可用 `--cxx` 指定编译器路径。若 MinGW 运行库未在搜索路径中，给 `fit` 和 `encode` 传 `--dll-dir MINGW_BIN`。Linux 上将输出文件名改为 `curve-encoder.so`。
-
-```sh
-uv run python -m inkzi.datasets.curve_tokens build --out CODEC/curve-encoder.dll
-uv run python -m inkzi.datasets.curve_tokens fit NORMALIZED --all-units --samples-per-group 2000 --seed 871 --encoder CODEC/curve-encoder.dll --out CODEC/direct-curve.json
-uv run python -m inkzi.datasets.curve_tokens encode NORMALIZED --all-units --encoder CODEC/curve-encoder.dll --vocab CODEC/direct-curve.json --out ENCODED
-```
-
-复用已训练权重时，用模型目录里的 `direct-curve.json` 编码。`fit` 会按输入和种子抽样，并在拟合清单里记录样本 ID。
-
-### 训练模型
-
-`unit_cache` 只打包训练轨迹。`text_conditions` 从同一缓存提取码点词表，并为汉字构建有序 IDS 条件。将 `DICTIONARY.txt` 替换为 Make Me a Hanzi 的 `dictionary.txt` 本地路径。 [Make Me a Hanzi 字典](https://github.com/skishore/makemeahanzi/blob/bddc96d41bef78427ed0e034e9f7e31d71fd1b92/dictionary.txt)
+使用已有缓存重新训练时，在同一日期下建立新实验目录，复制 `corpus.py`、`pack_corpus.py`、`train_from_scratch.py` 和 `prepared/`。将 `$archive` 设为新实验目录。训练脚本读取缓存和采样计划，创建 `run/` 并保存 `metrics.jsonl` 和模型权重。
 
 ```powershell
-uv run python -m inkzi.datasets.unit_cache ENCODED --all-units --vocab CODEC/direct-curve.json --out UNIT_CACHE
-uv run python -m inkzi.datasets.text_conditions --cache UNIT_CACHE --vocab CODEC/direct-curve.json --ids DICTIONARY.txt --out TEXT
-uv run python -m inkzi.sampling_plan --cache UNIT_CACHE --vocab CODEC/direct-curve.json --word-exposures 2594625 --seed 0 --out TEXT/sampling-plan.npz
-uv run python -m inkzi.train --cache UNIT_CACHE --vocab CODEC/direct-curve.json --conditions TEXT/text-conditions.npz --sampling-plan TEXT/sampling-plan.npz --out RUN --device cuda --epochs 3 --layers 8 --width 128 --heads 4 --optimizer muon --lr 0.006 --warmup 100 --seed 0 --update-tokens 73728 --microbatch-tokens 36864
+uv run --no-sync python "$archive/train_from_scratch.py"
 ```
 
-采样计划让每条汉字轨迹每轮出现一次，其他书写单元的总曝光与汉字相同。`--word-exposures` 分配整词的曝光次数，剩余次数分配给其他独立字符。更换数据时，按各组样本数重新选择整词曝光量，确保每条轨迹至少出现一次。计划绑定原训练缓存和行索引。
+训练完成后，将 `run/` 传给命令行的 `--run`，或按发布流程打包。 [命令行推理](../README.md#快速开始) · [发布流程](release.md)
 
-将 `RUN` 指向 `out/YYYY-MM-DD/` 下的新目录。训练在 `metrics.jsonl` 记录进度，并在完成后保存 `model.pt`。命令行和网页预览都从 `RUN` 加载权重、曲线词表、文字条件和书写者表。 [运行模型](../README.md#快速开始)
+## 评估
 
-`--init-from RUN` 可加载曲线词表、文字条件、书写者编号和模型配置均一致的初始权重。
+每题使用匿名书写者条件整段生成一次，以归一化后的 Windows Ink 首选转写与输入完整匹配计分。中文单字和英文单词题来自 ICDAR 2013 和 UNIPEN 外测集。短段和整行题来自原始留出轨迹。
 
-加 `--recovery-every 100` 可保存恢复点。恢复未结束的训练时，用相同输入与训练计划运行并加 `--resume`。显存不足时可以调低 `--microbatch-tokens`，每次优化更新仍使用同一个 token 预算。
+| 评估组 | 完整识别 |
+| --- | ---: |
+| 中文单字 | 64/64 |
+| 英文单词 | 55/64 |
+| 中文短段（2 至 4 字） | 57/64 |
+| 英文短段（2 至 4 词） | 54/64 |
+| 中文整行 | 1/48 |
+| 英文整行 | 26/48 |
+
+中文整行的错误多出现在后半段，包括漏字、错字和重复。长段可在网页中切换到逐项生成。 [评估设计、同题比较和样张](../progess.md#2026-12-09--真人单元短句与整行从零训练) · [预览模式](inference-viewer.md#推理选项)
