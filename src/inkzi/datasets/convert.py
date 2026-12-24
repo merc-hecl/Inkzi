@@ -19,17 +19,21 @@ def input_files(path, suffix):
 
 
 def convert(dataset_format, source, out):
-    source, out = Path(source), Path(out)
+    return convert_sources(dataset_format, [Path(source)], Path(out), train_all_pot=False)
+
+
+def convert_sources(dataset_format, sources, out, *, train_all_pot):
     report = Counter()
     if dataset_format == "pot":
-        files = input_files(source, ".pot")
+        files = [f for source in sources for f in input_files(source, ".pot")]
         records = (record for file in files for record in read_pot(file))
         unit, about = 1, "Raw CASIA POT coordinates, y down."
     elif dataset_format == "wptt":
-        files = input_files(source, ".wptt")
+        files = [f for source in sources for f in input_files(source, ".wptt")]
         records = (record for file in files for record in read_wptt(file, report))
         unit, about = 0.1, "Raw CASIA WPTT coordinates, y down; units are tenths of a source unit."
     else:
+        source, = sources
         if source.is_file():
             files = input_files(source, ".json")
             if len(source.parents) < 4 or source.parents[2].name not in COLLECTIONS:
@@ -47,6 +51,8 @@ def convert(dataset_format, source, out):
 
     def counted():
         for record in records:
+            if dataset_format == "pot" and train_all_pot:
+                record["split"] = "train"
             split = record["split"]
             rows[split] += 1
             writers[split].add(record["writer"])

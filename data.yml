@@ -1,0 +1,14 @@
+root: data/raw
+pot: Pot*
+wptt: WPTT*
+deepwriting: extended_dataset
+hanzi: makemeahanzi
+normalization:
+  variant: writer+line
+  samples_per_writer: 64
+  seed: 1729
+chinese:
+  workers: 4
+  passes:
+    - {seed: 20261204, lines: 1300, mixed_lines: null, mixed_proposals: 5}
+    - {seed: 20261209, lines: 8000, mixed_lines: 160, mixed_proposals: 3}
