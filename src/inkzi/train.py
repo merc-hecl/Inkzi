@@ -1,12 +1,12 @@
 """Train the handwriting model on cached character and word trajectories."""
 
 import argparse
+import json
+import sys
 from dataclasses import asdict
 from hashlib import sha256
 from io import BytesIO
-import json
 from pathlib import Path
-import sys
 from time import perf_counter
 
 import numpy as np
@@ -14,7 +14,11 @@ import torch
 from torch.nn import functional as F
 
 from .datasets.parquet import save_json
-from .datasets.text_conditions import build_conditions, load_conditions, remap_training_text
+from .datasets.text_conditions import (
+    build_conditions,
+    load_conditions,
+    remap_training_text,
+)
 from .datasets.token_cache import IGNORE, Vocabulary
 from .datasets.unit_cache import UnitCache
 from .inference import RUN_FORMAT, load_run
@@ -92,24 +96,49 @@ def train(args):
     fit(args, model, data, vocabulary, raw_vocabulary, raw_conditions, names)
 
 
+def learning_rate_scale(step, total_steps, warmup_steps, decay_fraction=.7, min_lr_ratio=.1):
+    warmup = step / warmup_steps if warmup_steps else 1.
+    decay = (total_steps - step) / (total_steps * decay_fraction) if decay_fraction else 1.
+    return min(warmup, max(min_lr_ratio, decay), 1.)
+
+
+def epoch_schedule(data, args, epoch):
+    rng = np.random.default_rng(np.random.SeedSequence([args.seed, epoch]))
+    schedule = data.schedule(rng, args.update_tokens)
+    anonymous = rng.random(len(data.groups), dtype=np.float32) < getattr(args, "writer_dropout", .2)
+    return schedule, anonymous
+
+
+def prepare_optimizers(model, args):
+    optimizers = optimizers_for(model, args.optimizer, args.lr, **getattr(args, "optimizer_options", {}))
+    peak_scale = getattr(args, "peak_lr_scale", 1.)
+    rates = [[group["lr"] * peak_scale for group in optimizer.param_groups] for optimizer in optimizers]
+    return optimizers, rates
+
+
 def fit(args, model, data, vocabulary, raw_vocabulary, raw_conditions, names, *, experiment=None, epoch_batches=None):
     """Fit a prepared model and token batches using the standard checkpoint format."""
     config = model.config
     if data.text_lengths.max() > config.max_text or data.lengths.max() > config.max_strokes:
         raise ValueError("a training sample exceeds the configured text or decoder context")
     device = torch.device(args.device)
-    bf16 = device.type == "cuda" and torch.cuda.is_bf16_supported()
+    bf16 = args.bf16 if hasattr(args, "bf16") else device.type == "cuda" and torch.cuda.is_bf16_supported()
+    schedule_options = getattr(args, "schedule_options", {})
+    clip = getattr(args, "grad_clip", 1.)
+    log_every = getattr(args, "log_every", 100)
     steps_per_epoch = len(data.schedule(np.random.default_rng(args.seed), args.update_tokens))
     total_steps = args.epochs * steps_per_epoch
-    exposure = data.describe()
     batches_by_epoch = [data] * args.epochs if epoch_batches is None else epoch_batches
     if len(batches_by_epoch) != args.epochs or any(
-            batch.lengths.sum() != exposure["target_tokens"] or batch.lengths.max() > config.max_strokes
-            or batch.text_lengths.max() > config.max_text for batch in batches_by_epoch):
-        raise ValueError("epoch batches must fit the configured context and keep the same target budget")
+            batch.lengths.max() > config.max_strokes or batch.text_lengths.max() > config.max_text
+            for batch in batches_by_epoch):
+        raise ValueError("epoch batches must fit the configured context")
+    exposures = ([data.describe()] * args.epochs if epoch_batches is None
+                 else [batch.describe() for batch in batches_by_epoch])
+    epoch_targets = [item["target_tokens"] for item in exposures]
+    cumulative_targets = np.cumsum(epoch_targets, dtype=np.int64)
     model.to(device).train()
-    optimizers = optimizers_for(model, args.optimizer, args.lr)
-    rates = [[group["lr"] for group in optimizer.param_groups] for optimizer in optimizers]
+    optimizers, rates = prepare_optimizers(model, args)
     out = args.out
     assets = {
         "codec": ("direct-curve.json", raw_vocabulary),
@@ -119,19 +148,28 @@ def fit(args, model, data, vocabulary, raw_vocabulary, raw_conditions, names, *,
     settings = {key: getattr(args, key) for key in (
         "epochs", "english_repeats", "update_tokens", "microbatch_tokens", "optimizer", "lr", "warmup", "seed"
     )}
+    if hasattr(args, "optimizer_options"):
+        settings.update(args.optimizer_options, **schedule_options, grad_clip=clip, writer_dropout=args.writer_dropout)
+    if hasattr(args, "peak_lr_scale"):
+        settings["peak_lr_scale"] = args.peak_lr_scale
+        settings["peak_lrs"] = {type(opt).__name__: group for opt, group in zip(optimizers, rates, strict=True)}
     sampling_plan = getattr(args, "sampling_plan", None)
     if sampling_plan:
         del settings["english_repeats"]
-        settings["sampling_plan"] = {"path": str(sampling_plan.resolve()), "sha256": fingerprint(sampling_plan)}
+        settings["sampling_plan"] = {"path": sampling_plan.as_posix() if experiment else str(sampling_plan.resolve()), "sha256": fingerprint(sampling_plan)}
     manifest = {
         "format": RUN_FORMAT, "model": asdict(config),
         **{key: {"file": filename, "sha256": sha256(raw).hexdigest()} for key, (filename, raw) in assets.items()},
-        "settings": settings, "training_cache": str(args.cache.resolve()),
+        "settings": settings, "training_cache": args.cache.as_posix() if experiment else str(args.cache.resolve()),
         "training_cache_sha256": fingerprint(args.cache / "manifest.json"),
         "ids_dictionary_sha256": fingerprint(args.ids) if args.ids else None,
         "initial_run_sha256": fingerprint(args.init_from / "complete.json") if args.init_from else None,
-        "device": str(device), "bf16": bf16, "per_epoch": exposure, "epoch_steps": [steps_per_epoch] * args.epochs,
+        "device": str(device), "bf16": bf16, "epoch_steps": [steps_per_epoch] * args.epochs,
     }
+    if len(set(epoch_targets)) == 1:
+        manifest["per_epoch"] = exposures[0]
+    else:
+        manifest["epoch_exposures"] = exposures
     if experiment is not None:
         manifest["experiment"] = experiment
     manifest_path, main_log = out / "manifest.json", out / "metrics.jsonl"
@@ -153,6 +191,9 @@ def fit(args, model, data, vocabulary, raw_vocabulary, raw_conditions, names, *,
         for filename, raw in assets.values():
             (out / filename).write_bytes(raw)
         save_json(manifest_path, manifest)
+    if hasattr(args, "resolved"):
+        filename = "resume-config.yml" if args.resume else "config.yml"
+        (out / filename).write_text(args.resolved, encoding="utf-8")
     manifest_digest = fingerprint(manifest_path)
     finished = consumed = retries = 0
     elapsed = 0.0
@@ -168,7 +209,7 @@ def fit(args, model, data, vocabulary, raw_vocabulary, raw_conditions, names, *,
         torch.random.set_rng_state(state["cpu_rng"])
         if device.type == "cuda":
             torch.cuda.set_rng_state(state["cuda_rng"], device)
-    print(f"{exposure['sequences']:,} samples and {exposure['target_tokens']:,} targets per epoch; "
+    print(f"{cumulative_targets[-1]:,} total targets; "
           f"starting at update {finished}/{total_steps}", flush=True)
     started = perf_counter()
     with main_log.open("a", encoding="utf-8", buffering=1) as log:
@@ -177,12 +218,12 @@ def fit(args, model, data, vocabulary, raw_vocabulary, raw_conditions, names, *,
             if "recovery_origin" in state:
                 event["recovery_origin"] = state["recovery_origin"]
             log.write(json.dumps(event) + "\n")
+        request = out / "save.request"
         for epoch, epoch_data in enumerate(batches_by_epoch, 1):
-            epoch_rng = np.random.default_rng(np.random.SeedSequence([args.seed, epoch]))
-            schedule = epoch_data.schedule(epoch_rng, args.update_tokens)
+            print(f"epoch {epoch}/{args.epochs} | {len(epoch_data.groups):,} samples", flush=True)
+            schedule, anonymous = epoch_schedule(epoch_data, args, epoch)
             if len(schedule) != steps_per_epoch:
                 raise ValueError("epoch batches must keep the same number of optimizer updates")
-            anonymous = epoch_rng.random(len(epoch_data.groups), dtype=np.float32) < .2
             running_loss = torch.zeros((), device=device)
             running_tokens = 0
             for inner, batch in enumerate(schedule, 1):
@@ -204,9 +245,8 @@ def fit(args, model, data, vocabulary, raw_vocabulary, raw_conditions, names, *,
                     retries += 1
                     model.zero_grad(set_to_none=True)
                     torch.cuda.empty_cache()
-                torch.nn.utils.clip_grad_norm_(model.parameters(), 1., error_if_nonfinite=True)
-                warmup = step / args.warmup if args.warmup else 1.
-                scale = min(warmup, max(.1, (total_steps - step) / (total_steps * .7)), 1.)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), clip, error_if_nonfinite=True)
+                scale = learning_rate_scale(step, total_steps, args.warmup, **schedule_options)
                 for optimizer, base in zip(optimizers, rates, strict=True):
                     for group, lr in zip(optimizer.param_groups, base, strict=True):
                         group["lr"] = lr * scale
@@ -215,20 +255,25 @@ def fit(args, model, data, vocabulary, raw_vocabulary, raw_conditions, names, *,
                 running_loss += loss
                 running_tokens += count
                 end = inner == steps_per_epoch
-                snapshot = args.recovery_every and (step % args.recovery_every == 0 or end)
+                requested = request.is_file()
+                snapshot = requested or (args.recovery_every and (step % args.recovery_every == 0 or end))
                 if end:
-                    if consumed != epoch * exposure["target_tokens"]:
+                    if consumed != cumulative_targets[epoch - 1]:
                         raise RuntimeError("the samples consumed differ from the epoch schedule")
                     if epoch < args.epochs:
                         save_checkpoint(out / f"epoch-{epoch}.pt", model, config, step, vocabulary.digest)
-                if step == finished + 1 or step % 100 == 0 or end or snapshot:
+                if step == finished + 1 or step % log_every == 0 or end or snapshot:
+                    lrs = {type(opt).__name__: opt.param_groups[0]["lr"] for opt in optimizers}
                     info = {
                         "step": step, "epoch": epoch, "epoch_step": inner, "epoch_end": end, "target_tokens": consumed,
                         "train_nll": running_loss.item() / running_tokens, "oom_retries": retries, "lr_scale": scale,
-                        "seconds": round(elapsed + perf_counter() - started, 2),
+                        "seconds": round(elapsed + perf_counter() - started, 2), "learning_rates": lrs,
                     }
                     log.write(json.dumps(info, allow_nan=False) + "\n")
-                    print(f"epoch {epoch}/{args.epochs} step {step}/{total_steps} | NLL {info['train_nll']:.4f}", flush=True)
+                    lr_text = " ".join(f"{name}={lr:.6g}" for name, lr in lrs.items())
+                    eta = info["seconds"] * (total_steps - step) / step / 3600
+                    print(f"epoch {epoch}/{args.epochs} step {step}/{total_steps} | NLL {info['train_nll']:.4f} | "
+                          f"{lr_text} | OOM {retries} | ETA {eta:.2f}h", flush=True)
                     running_loss.zero_()
                     running_tokens = 0
                 if snapshot:
@@ -237,6 +282,11 @@ def fit(args, model, data, vocabulary, raw_vocabulary, raw_conditions, names, *,
                         "manifest_sha256": manifest_digest, "progress": info, "cpu_rng": torch.random.get_rng_state(),
                         "cuda_rng": torch.cuda.get_rng_state(device) if device.type == "cuda" else None,
                     })
+                    if requested:
+                        request.unlink(missing_ok=True)
+                    print(f"saved recovery snapshot at step {step} | {recovery}", flush=True)
+    if finished == total_steps:
+        info = state["progress"]
     final = out / "model.pt"
     save_checkpoint(final, model, config, info["step"], vocabulary.digest)
     save_json(complete, {**info, "checkpoint_sha256": fingerprint(final), "manifest_sha256": manifest_digest})

@@ -1,0 +1,18 @@
+model:
+  width: 48
+  layers: 1
+  heads: 2
+  pen_bands: 4
+  ffn_multiplier: 2
+training:
+  epochs: 1
+  steps_per_epoch: 4
+  samples_per_epoch: 64
+optimizer:
+  name: adamw
+  lr: 0.001
+  peak_lr_scale: 1.0
+schedule:
+  warmup_steps: 1
+runtime:
+  log_every: 1

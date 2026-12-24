@@ -1,0 +1,46 @@
+run_dir: null
+profiles:
+  clear:
+    cache: data/cache/clear
+    microbatch_tokens: 12288
+  flow:
+    cache: data/cache/flow
+    microbatch_tokens: 18432
+
+model:
+  width: 192
+  layers: 8
+  heads: 4
+  ffn_multiplier: 4
+  pen_bands: 8
+  max_text: null
+  max_strokes: null
+
+training:
+  epochs: 3
+  steps_per_epoch: 16200
+  samples_per_epoch: null
+  seed: 0
+  writer_dropout: 0.2
+  grad_clip: 1.0
+
+optimizer:
+  name: muon
+  lr: 0.006
+  weight_decay: 0.0001
+  muon_lr: 0.04
+  muon_weight_decay: 0.0
+  peak_lr_scale: 0.7071067811865476
+
+schedule:
+  warmup_steps: 200
+  decay_fraction: 0.7
+  min_lr_ratio: 0.1
+
+runtime:
+  device: auto
+  precision: auto
+  cuda_memory_mib: null
+  cpu_threads: 2
+  log_every: 100
+  recovery_every: 0

@@ -5,17 +5,17 @@ from dataclasses import asdict
 import torch
 
 
-def optimizers_for(model, name, lr):
+def optimizers_for(model, name, lr, *, weight_decay=1e-4, muon_lr=.04, muon_weight_decay=0.):
     if name == "adamw":
-        return [torch.optim.AdamW(model.parameters(), lr=lr, betas=(0.9, 0.99), weight_decay=1e-4)]
+        return [torch.optim.AdamW(model.parameters(), lr=lr, betas=(0.9, 0.99), weight_decay=weight_decay)]
     muon = getattr(torch.optim, "Muon", None)
     if muon is None:
         raise ValueError("the installed PyTorch does not provide torch.optim.Muon; use --optimizer adamw")
     matrices = [p for p in model.blocks.parameters() if p.ndim == 2]
     matrix_ids = {id(p) for p in matrices}
     rest = [p for p in model.parameters() if id(p) not in matrix_ids]
-    return [torch.optim.AdamW(rest, lr=lr, betas=(0.9, 0.99), weight_decay=1e-4),
-            muon(matrices, lr=0.04, weight_decay=0.0, adjust_lr_fn="original")]
+    return [torch.optim.AdamW(rest, lr=lr, betas=(0.9, 0.99), weight_decay=weight_decay),
+            muon(matrices, lr=muon_lr, weight_decay=muon_weight_decay, adjust_lr_fn="original")]
 
 
 def save_state(path, state):
