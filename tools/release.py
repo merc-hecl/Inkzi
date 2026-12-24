@@ -1,14 +1,15 @@
 """Build a local release archive for the default model and an optional base model."""
 
 import argparse
+import json
 from datetime import date
 from hashlib import sha256
-import json
 from pathlib import Path
 from subprocess import CalledProcessError, check_output
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
+from inkzi.catalog import DEFAULT, MODELS
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -28,7 +29,7 @@ def write_archive(output, members):
             archive.writestr(ZipInfo(f"{output.stem}/{name}"), data, compress_type=ZIP_DEFLATED)
 
 
-def package_model(model_run, output, release):
+def model_files(model_run, release):
     original_manifest = (model_run / "manifest.json").read_bytes()
     manifest = json.loads(original_manifest)
     complete = json.loads((model_run / "complete.json").read_bytes())
@@ -57,19 +58,45 @@ def package_model(model_run, output, release):
     if "experiment" in manifest:
         for key in ("holdouts", "real_provenance", "sampling_plan"):
             manifest["experiment"].pop(key, None)
+    if "id" in release:
+        key = release["id"]
+        if json.loads(members[manifest["codec"]["file"]])["format"] != MODELS[key][1]:
+            raise ValueError(f"Wrong codec for {key}")
+        if epoch != len(manifest["epoch_steps"]) or complete["step"] != sum(manifest["epoch_steps"]):
+            raise ValueError("Expected all epochs of the model")
+        manifest["experiment"]["name"] = release["name"]
     manifest["release"] = release
     members["manifest.json"] = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
     complete["manifest_sha256"] = sha256(members["manifest.json"]).hexdigest()
     members["complete.json"] = (json.dumps(complete, indent=2) + "\n").encode("utf-8")
     members["MODEL-NOTICE.md"] = (REPO / "docs/model-weights.md").read_bytes()
-    for name in ("MakeMeAHanzi-LGPL.txt", "GPL-3.0.txt"):
+    for name in ("MakeMeAHanzi-LGPL.txt", "GPL-3.0.txt", "ArphicPL.txt", "PenGPT-Apache-2.0.txt"):
         members[f"licenses/{name}"] = (REPO / "docs" / "licenses" / name).read_bytes()
 
+    return members, complete["checkpoint_sha256"], settings.get("base_checkpoint_sha256")
+
+
+def package_model(model_run, output, release):
+    members, checkpoint, parent = model_files(model_run, release)
     write_archive(output, members)
-    return complete["checkpoint_sha256"], settings.get("base_checkpoint_sha256")
+    return checkpoint, parent
 
 
-def build_release(version, model_run, *, model_mode="units", base_run=None):
+def package_pair(runs, output, release):
+    catalog = dict(format="inkzi-models-v1", default=DEFAULT, models={}, **release)
+    members = {}
+    for key, (name, _, _) in MODELS.items():
+        info = dict(id=key, name=name, viewer_mode="segment",
+                    postprocess="pengpt" if key == "clear" else "none", **release)
+        files, checkpoint, _ = model_files(runs[key], info)
+        for path, data in files.items():
+            members[f"{key}/{path}"] = data
+        catalog["models"][key] = {"name": name, "sha256": checkpoint}
+    members["models.json"] = (json.dumps(catalog, ensure_ascii=False, indent=2) + "\n").encode()
+    write_archive(output, members)
+
+
+def build_release(version, model_run, *, model_mode="units", base_run=None, pair=None):
     source_commit = check_output(["git", "rev-parse", "--verify", "HEAD"], cwd=REPO, text=True).strip()
     source_dirty = bool(check_output(["git", "status", "--porcelain"], cwd=REPO))
     release = {"version": version, "source_commit": source_commit, "source_dirty": source_dirty}
@@ -78,7 +105,10 @@ def build_release(version, model_run, *, model_mode="units", base_run=None):
     with TemporaryDirectory(dir=destination) as folder:
         working = Path(folder)
         model = working / f"model-{version}.zip"
-        model_hash, model_parent = package_model(model_run, model, {**release, "viewer_mode": model_mode})
+        if pair:
+            package_pair(pair, model, release)
+        else:
+            model_hash, model_parent = package_model(model_run, model, {**release, "viewer_mode": model_mode})
         archives = [model]
         if base_run is not None:
             base = working / f"model-base-{version}.zip"
@@ -98,13 +128,22 @@ def build_release(version, model_run, *, model_mode="units", base_run=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version", type=release_date, help="Release version in YYYY-MM-DD format.")
-    parser.add_argument("--model-run", type=Path, required=True, help="Completed directory for the default model.")
+    parser.add_argument("--clear-run", type=Path)
+    parser.add_argument("--flow-run", type=Path)
+    parser.add_argument("--model-run", type=Path, help="Completed directory for the default model.")
     parser.add_argument("--model-mode", choices=("units", "segment"), default="units",
                         help="Default viewer mode for the released model.")
     parser.add_argument("--base-run", type=Path, help="Optional completed base model directory.")
     args = parser.parse_args()
+    pair = None
+    if args.clear_run or args.flow_run:
+        if not (args.clear_run and args.flow_run) or args.model_run or args.base_run:
+            parser.error("Supply --clear-run and --flow-run together without --model-run or --base-run.")
+        pair = {"clear": args.clear_run, "flow": args.flow_run}
+    elif not args.model_run:
+        parser.error("Supply --model-run or both named runs.")
     try:
-        for artifact in build_release(args.version, args.model_run, model_mode=args.model_mode, base_run=args.base_run):
+        for artifact in build_release(args.version, args.model_run, model_mode=args.model_mode, base_run=args.base_run, pair=pair):
             print(artifact)
     except (OSError, ValueError, KeyError, CalledProcessError) as error:
         parser.exit(1, f"{error}\n")
