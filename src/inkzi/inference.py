@@ -1,19 +1,21 @@
 """Generate pen trajectories and export them as JSON, PNG, or SVG."""
 
 import argparse
+import json
 from dataclasses import dataclass
 from hashlib import sha256
 from io import BytesIO
-import json
 from pathlib import Path
 
 import torch
 
+from .catalog import model_paths
+from .datasets.direct_curve import DirectionBPE
 from .datasets.text_conditions import TextVocabulary, load_conditions
 from .datasets.token_cache import Vocabulary
 from .model import InkConfig, InkModel
+from .pengpt import curve
 from .rendering import save_ink_image
-
 
 RUN_FORMAT = "inkzi-run-v1"
 
@@ -55,8 +57,18 @@ class InkGenerator:
         ).tolist()
 
 
-def load_run(run, *, device="cpu", repo_root=None):
-    run = Path(run).resolve()
+def display_paths(vocabulary, paths):
+    if isinstance(vocabulary.direct, DirectionBPE):
+        return [curve(p, vocabulary.direct.cell) for p in paths]
+    return paths
+
+
+def load_run(run, *, device="cpu", repo_root=None, model_id=None):
+    paths, default = model_paths(Path(run).resolve())
+    key = default if model_id is None else model_id
+    if key not in paths:
+        raise ValueError(f"Unknown model {key}, available models: {', '.join(paths)}")
+    run = paths[key]
     manifest_bytes = (run / "manifest.json").read_bytes()
     manifest = json.loads(manifest_bytes)
     completion_path = run / "complete.json"
@@ -113,12 +125,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("text", nargs="+", help="One text condition per argument. Quote multi-word prompts.")
     parser.add_argument("--run", type=Path, required=True, help="Directory containing the model and its inference files.")
+    parser.add_argument("--model", choices=("flow", "clear"), help="Model in a release bundle.")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--writer", type=int, help="One-based writer ID, as used by the viewer")
     parser.add_argument("--out", type=Path,
                         help="Output file in an existing directory. Use .png or .svg for an image. JSON defaults to stdout.")
     args = parser.parse_args()
-    generator = load_run(args.run, device=args.device)
+    generator = load_run(args.run, device=args.device, model_id=args.model)
     writer = None
     if args.writer is not None:
         if not 1 <= args.writer <= len(generator.writer_ids):
@@ -131,7 +144,7 @@ def main():
         tokens = sequence[:sequence.index(vocab.eos)] if ended else sequence
         paths, valid = vocab.strokes(tokens)
         items.append({"text": label, "complete": ended, "valid": bool(ended and valid),
-                      "tokens": tokens, "strokes": paths})
+                      "tokens": tokens, "strokes": display_paths(vocab, paths)})
     if args.out and args.out.suffix.lower() in (".png", ".svg"):
         try:
             save_ink_image(items, args.out)

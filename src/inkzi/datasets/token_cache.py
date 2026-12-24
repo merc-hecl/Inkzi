@@ -1,9 +1,9 @@
+import json
+import re
 from collections import Counter
 from dataclasses import dataclass
 from hashlib import sha256
-import json
 from pathlib import Path
-import re
 
 import numpy as np
 import pyarrow as pa
@@ -11,11 +11,10 @@ import pyarrow.parquet as pq
 import torch
 
 from .anchor_codec import anchor_strokes, encode_anchors
-from .direct_curve import DirectCurve
-from .polyline import GRID, RADIX, VECTOR_FIRST, TOLERANCE
+from .direct_curve import DirectCurve, DirectionBPE, DisplacementBPE
+from .polyline import GRID, RADIX, TOLERANCE, VECTOR_FIRST
 from .stroke_bpe import DIRECTION_IDS, DOWN, N_BASE, UP, validate_vocabulary
 from .stroke_tokens import HAN, LATIN
-
 
 IGNORE = -100
 LANGUAGES = ("Chinese", "English", "Mixed")
@@ -27,7 +26,13 @@ class Vocabulary:
         config = json.loads(data)
         self.digest = sha256(data).hexdigest()
         self.polyline = config.get("format") == "inkzi-polyline-v1"
-        self.direct = DirectCurve(config) if config.get("format") == "inkzi-direct-curve-v1" else None
+        codecs = {
+            "inkzi-direct-curve-v1": DirectCurve,
+            "inkzi-displacement-bpe-v1": DisplacementBPE,
+            "inkzi-direction-bpe-v1": DirectionBPE,
+        }
+        codec = codecs.get(config.get("format"))
+        self.direct = codec(config) if codec else None
         if self.direct is not None:
             self.pad, self.eos, self.bos = self.direct.pad, self.direct.eos, self.direct.bos
             self.size = self.bos + 1

@@ -1,14 +1,14 @@
 """Online handwriting models and their shared autoregressive decoder."""
 
+import itertools
 from dataclasses import dataclass
-from typing import Optional, Tuple
 
 import torch
 from torch import nn
 from torch.nn import functional as F
 
-from .datasets.stroke_bpe import DOWN, UP
 from .datasets.polyline import RADIX, VECTOR_FIRST
+from .datasets.stroke_bpe import DOWN, UP
 from .datasets.text_conditions import TEXT_PAD
 from .stroke_layout import StrokePlanner, layout_features, layout_supervision
 
@@ -22,9 +22,9 @@ class ModelConfig:
     layers: int = 5
     heads: int = 2
     pen_bands: int = 8
-    segment_token: Optional[int] = None
+    segment_token: int | None = None
     han_text: bool = False
-    layout_codepoints: Tuple[int, ...] = ()
+    layout_codepoints: tuple[int, ...] = ()
     layout_slots: int = 0
     layout_grid: float = 0.0
     anchor_radix: int = 0
@@ -32,7 +32,8 @@ class ModelConfig:
     polyline: bool = False
     direct_curve: bool = False
     glyph_max_tokens: int = 0
-    glyph_cache_sha256: Optional[str] = None
+    glyph_cache_sha256: str | None = None
+    ffn_multiplier: int = 4
 
     def __post_init__(self):
         object.__setattr__(self, "layout_codepoints", tuple(self.layout_codepoints))
@@ -126,8 +127,9 @@ class Block(nn.Module):
         super().__init__()
         self.self_attn = Attention(config.width, config.heads)
         self.cross_attn = Attention(config.width, config.heads)
-        self.up = nn.Linear(config.width, 4 * config.width, bias=False)
-        self.down = nn.Linear(4 * config.width, config.width, bias=False)
+        hidden = config.ffn_multiplier * config.width
+        self.up = nn.Linear(config.width, hidden, bias=False)
+        self.down = nn.Linear(hidden, config.width, bias=False)
 
     def forward(self, x, text, mask, cos, sin, cache=None, step=None):
         x = x + self.self_attn.self_attention(rms(x), cos, sin, cache, step)
@@ -475,7 +477,7 @@ class InkModel(InkTransformer):
         self.compose = nn.Sequential(nn.Linear(4 * width, width), nn.GELU(), nn.Linear(width, width))
         self.leaf_count = int(forest["level_ends"][0])
         ends = forest["level_ends"].tolist()
-        self.levels = tuple(zip(ends, ends[1:]))
+        self.levels = tuple(itertools.pairwise(ends))
         for name in ("roots", "symbols", "children"):
             self.register_buffer("tree_" + name, torch.from_numpy(forest[name]), persistent=False)
 
