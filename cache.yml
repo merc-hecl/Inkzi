@@ -1,0 +1,39 @@
+seed: 20261223
+variants: 3
+max_text: 96
+max_strokes: 3072
+threads: 10
+encode_batch: 24576
+line_repeats:
+  seed: 20261209
+  chinese: 2.479683436337705
+  english: 16.605639242950947
+repeats:
+  han: 1
+  en_word: 26
+  zh_short: 42
+  en_short: 9
+  zh_line: null
+  en_line: null
+  std_shared: 40
+  std_new: 40
+  latin: 4
+  digit: 12
+  symbol: 5
+  mixed_real: null
+augmentation:
+  rotation: 2.0
+  line_rotation: 0.8
+  log_stretch: 0.1
+  shear: 0.1
+  translation: 0.010416666666666666
+mixed:
+  candidates: null
+  candidate_rate: 0.035
+  clear_targets: null
+  min_gap: 0.09
+  max_gap: 0.21
+vocabulary:
+  flow_iterations: 32
+  flow_batch: 262144
+  device: auto
