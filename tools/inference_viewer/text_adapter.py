@@ -5,10 +5,11 @@ from hashlib import sha256
 import torch
 
 from inkzi.datasets.direct_curve import CurveDecoder
+from inkzi.inference import display_paths
 from inkzi.rendering import INPUT, format_ink
 
 LAYOUT_KINDS = {"break", "space"}
-WRITER_GROUPS = {"casia": "中文（CASIA）", "deepwriting": "英文（DeepWriting）"}
+WRITER_GROUPS = {"casia": "中文（CASIA）", "deepwriting": "英文（DeepWriting）", "standard": "标准字形"}
 
 
 def segment_with_spaces(line):
@@ -129,7 +130,7 @@ def build_text_generator(vocabulary, writer_ids, generate_batch, validate_prompt
                     paths = [path for path in paths if len(path)]
                     if not valid or not paths:
                         raise ValueError(f"未能生成「{label}」的有效笔迹。")
-                    item = format_ink(label, paths, kind)
+                    item = format_ink(label, display_paths(vocabulary, paths), kind)
                 except ValueError:
                     if not literal_fallback or kind != "character":
                         raise
@@ -162,6 +163,12 @@ def build_text_generator(vocabulary, writer_ids, generate_batch, validate_prompt
                 decoder.push(token)
                 if decoder.state is None:
                     raise ValueError(f"未能生成「{label}」的有效笔迹。")
+                if vocabulary.direct.smooth and decoder.state == "up" and count:
+                    path = decoder.points(decoder.paths[-1])
+                    smooth, = display_paths(vocabulary, [path])
+                    emit({"type": "points", "stroke": count - 1, "replace": True,
+                          "points": smooth.round(5).tolist()})
+                    return
                 for stroke in range(max(0, count - 1), len(decoder.paths)):
                     start = last_length if stroke == count - 1 else 0
                     points = decoder.paths[stroke][start:]
@@ -181,7 +188,7 @@ def build_text_generator(vocabulary, writer_ids, generate_batch, validate_prompt
             paths, valid = decoder.strokes()
             if not valid:
                 raise ValueError(f"未能生成「{label}」的有效笔迹。")
-            item = format_ink(label, paths, kind)
+            item = format_ink(label, display_paths(vocabulary, paths), kind)
             if sample is None:
                 completed[key] = item
             emit({"type": "item", "item": item})
@@ -190,7 +197,7 @@ def build_text_generator(vocabulary, writer_ids, generate_batch, validate_prompt
             write_item(kind, label)
 
     generate_text.writers = [
-        {"id": writer, "label": writer, "group": WRITER_GROUPS.get(name.split(":", 1)[0], "")}
+        {"id": writer, "label": "Make Me a Hanzi" if name == "standard:make-me-a-hanzi" else writer, "group": WRITER_GROUPS.get(name.split(":", 1)[0], "")}
         for writer, name in writer_names.items()
     ]
     ordered_writers = sorted(writer_ids, key=writer_ids.get)

@@ -361,6 +361,7 @@ input[type="range"] { accent-color: var(--accent); }
   color: var(--ink);
   background: #fff;
 }
+#model-field, #writer-field { grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); }
 .setting.color { grid-template-columns: minmax(0, 1fr) 42px; }
 .setting.color input { height: 27px; padding: 2px; border: 1px solid var(--border); border-radius: 4px; background: #fff; }
 .setting.range { grid-template-columns: minmax(0, 1fr) minmax(78px, 1fr) 23px; }

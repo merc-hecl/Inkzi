@@ -1,17 +1,19 @@
 """Serve the handwriting viewer with a replaceable text-to-ink adapter."""
 
 import argparse
+import importlib
+import json
+import logging
 from functools import partial
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import importlib
-import json
 from pathlib import Path
 from threading import Lock
-import traceback
 from urllib.parse import urlsplit
 
+from inkzi.catalog import MODELS
 
+logger = logging.getLogger(__name__)
 STATIC = Path(__file__).resolve().parent
 STREAM_TYPE = "application/x-ndjson"
 ASSETS = {
@@ -39,10 +41,9 @@ def sampling_options(value):
 
 
 class ViewerHandler(BaseHTTPRequestHandler):
-    def __init__(self, *args, generate, writers, capabilities, lock, **kwargs):
-        self.generate = generate
-        self.writers = writers
-        self.capabilities = capabilities
+    def __init__(self, *args, models, default, lock, **kwargs):
+        self.models = models
+        self.default = default
         self.inference_lock = lock
         super().__init__(*args, **kwargs)
 
@@ -88,7 +89,7 @@ class ViewerHandler(BaseHTTPRequestHandler):
         except ValueError as error:
             status, message = HTTPStatus.BAD_REQUEST, str(error)
         except Exception:
-            traceback.print_exc()
+            logger.exception("Handwriting request failed")
             status, message = HTTPStatus.INTERNAL_SERVER_ERROR, "推理失败，请查看服务日志。"
 
         try:
@@ -101,8 +102,15 @@ class ViewerHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlsplit(self.path).path
-        if path == "/api/options":
-            self.send_json(HTTPStatus.OK, self.capabilities)
+        if path == "/api/models":
+            self.send_json(HTTPStatus.OK, {"default": self.default, "models": [
+                {"id": key, "name": MODELS[key][0] if key in MODELS else "默认模型"}
+                for key in self.models
+            ]})
+            return
+        key = self.route(path, "options")
+        if key in self.models:
+            self.send_json(HTTPStatus.OK, self.models[key][1])
             return
         asset = ASSETS.get(path)
         if asset is None:
@@ -111,9 +119,19 @@ class ViewerHandler(BaseHTTPRequestHandler):
         name, content_type = asset
         self.send_payload(HTTPStatus.OK, content_type, (STATIC / name).read_bytes())
 
+    def route(self, path, action):
+        if path == f"/api/{action}":
+            return self.default
+        for key in self.models:
+            if path == f"/api/models/{key}/{action}":
+                return key
+        return None
+
     def do_POST(self):
-        if urlsplit(self.path).path != "/api/generate":
-            self.send_error(HTTPStatus.NOT_FOUND)
+        path = urlsplit(self.path).path
+        key = self.route(path, "generate")
+        if key is None:
+            self.send_json(HTTPStatus.NOT_FOUND, {"error": "推理端点不存在。"})
             return
         if self.headers.get_content_type() != "application/json":
             self.send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "请求需要使用 JSON。"})
@@ -129,34 +147,51 @@ class ViewerHandler(BaseHTTPRequestHandler):
         except (UnicodeError, ValueError):
             self.send_json(HTTPStatus.BAD_REQUEST, {"error": "请输入要生成的文字。"})
             return
+        model = data.get("model", key)
+        if not isinstance(model, str) or model not in self.models or (path != "/api/generate" and model != key):
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": "模型不可用或与推理端点不一致。"})
+            return
+        generate, capabilities, writers = self.models[model]
         writer = data.get("writer")
-        if writer is not None and (not isinstance(writer, str) or writer not in self.writers):
+        if writer is not None and (not isinstance(writer, str) or writer not in writers):
             self.send_json(HTTPStatus.BAD_REQUEST, {"error": "这位书写者在当前模型中不可用。"})
             return
         options = {"writer": writer} if writer is not None else {}
         try:
             if data.get("sampling") is not None:
-                if not self.capabilities["sampling"]:
+                if not capabilities["sampling"]:
                     raise ValueError("当前模型不提供采样控制。")
                 options["sampling"] = sampling_options(data["sampling"])
-            stream = getattr(self.generate, "stream", None)
+            stream = getattr(generate, "stream", None)
             if stream is not None and self.headers.get("Accept") == STREAM_TYPE:
                 self.send_generation_stream(stream, text, options)
                 return
             with self.inference_lock:
-                items = self.generate(text, **options)
+                items = generate(text, **options)
         except ValueError as error:
             self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
             return
         except Exception:
-            traceback.print_exc()
+            logger.exception("Handwriting request failed")
             self.send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "推理失败，请查看服务日志。"})
             return
         try:
             self.send_json(HTTPStatus.OK, {"items": items})
         except (TypeError, ValueError):
-            traceback.print_exc()
+            logger.exception("Handwriting request failed")
             self.send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "推理服务返回了无效笔迹。"})
+
+
+def describe(generate):
+    if not callable(generate):
+        raise TypeError("The adapter factory must return a callable that takes input text.")
+    writers = {choice["id"]: choice for choice in getattr(generate, "writers", ())}
+    capabilities = {"writers": list(writers.values()), "sampling": bool(getattr(generate, "sampling", False))}
+    for field in ("text_characters", "writer_scope"):
+        value = getattr(generate, field, None)
+        if value is not None:
+            capabilities[field] = value
+    return generate, capabilities, writers
 
 
 def main():
@@ -176,16 +211,12 @@ def main():
             parser.error("--option expects NAME=VALUE")
         options[name] = value
     factory = getattr(importlib.import_module(module), function)
-    generate = factory(**options)
-    if not callable(generate):
-        raise TypeError("The adapter factory must return a callable that takes input text.")
-    writers = {choice["id"]: choice for choice in getattr(generate, "writers", ())}
-    capabilities = {"writers": list(writers.values()), "sampling": bool(getattr(generate, "sampling", False))}
-    for field in ("text_characters", "writer_scope"):
-        value = getattr(generate, field, None)
-        if value is not None:
-            capabilities[field] = value
-    handler = partial(ViewerHandler, generate=generate, writers=writers, capabilities=capabilities, lock=Lock())
+    if args.adapter == "model_adapter:load":
+        default, generators = importlib.import_module(module).load_models(**options)
+    else:
+        default, generators = "default", {"default": factory(**options)}
+    models = {key: describe(generate) for key, generate in generators.items()}
+    handler = partial(ViewerHandler, models=models, default=default, lock=Lock())
     with ThreadingHTTPServer(("127.0.0.1", args.port), handler) as server:
         print(f"Inkzi http://127.0.0.1:{server.server_port}/", flush=True)
         try:

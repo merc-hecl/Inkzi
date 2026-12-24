@@ -13,6 +13,10 @@ const pendingDraft = element("pending-draft");
 const canvas = element("ink");
 const background = element("sheet");
 const writer = element("writer");
+const modelPicker = element("model-endpoint");
+let selectedModel = "";
+let defaultModel = "";
+let modelOptions = new Map();
 const playButton = element("play");
 const exportButton = element("export-png");
 const progress = element("progress");
@@ -51,7 +55,7 @@ function message(text = "", isError = false) {
 
 function save() {
   try {
-    const state = { format: "inkzi-settings", version: 1, writer: writerPreference, writerScope, settings };
+    const state = { format: "inkzi-settings", version: 1, model: selectedModel, writer: writerPreference, writerScope, settings };
     localStorage.setItem(storageKey, JSON.stringify(state));
   } catch { /* The settings remain usable in memory. */ }
 }
@@ -59,6 +63,7 @@ function save() {
 try {
   const stored = JSON.parse(localStorage.getItem(storageKey));
   if (stored?.format === "inkzi-settings" && stored.version === 1) {
+    selectedModel = stored.model ?? "";
     settings = settingsFrom(stored.settings);
     writerPreference = typeof stored.writer === "string" ? stored.writer : "";
     writerScope = typeof stored.writerScope === "string" ? stored.writerScope : "";
@@ -67,40 +72,62 @@ try {
 
 async function loadCapabilities() {
   try {
-    const response = await fetch("/api/options");
-    if (!response.ok) throw new Error("无法读取当前模型的设置。");
-    const data = await response.json();
-    available = { writers: data.writers ?? [], sampling: data.sampling === true };
-    const scope = data.writer_scope ?? "";
-    if (scope !== writerScope) writerPreference = "";
-    writerScope = scope;
-    if (data.text_characters) {
-      const characters = Array.from(data.text_characters);
-      element("vocabulary-count").textContent = characters.length.toLocaleString("zh-CN");
-      element("vocabulary-characters").textContent = characters.join(" ");
-      element("text-vocabulary").hidden = false;
-    }
-    const groups = new Map();
-    for (const choice of available.writers) {
-      let parent = writer;
-      if (choice.group) {
-        if (!groups.has(choice.group)) {
-          const group = document.createElement("optgroup");
-          group.label = choice.group;
-          groups.set(choice.group, group);
-          writer.append(group);
-        }
-        parent = groups.get(choice.group);
-      }
-      parent.append(new Option(choice.label, choice.id));
-    }
-    element("writer-field").hidden = element("random-writer").hidden = !available.writers.length;
-    panel.showSampling(available.sampling);
-    writer.value = available.writers.some(({ id }) => id === writerPreference) ? writerPreference : "";
+    const response = await fetch("/api/models");
+    if (!response.ok) throw new Error("无法读取模型列表。");
+    const catalog = await response.json();
+    defaultModel = catalog.default;
+    modelOptions = new Map(await Promise.all(catalog.models.map(async ({ id }) => {
+      const options = await fetch(`/api/models/${id}/options`);
+      if (!options.ok) throw new Error("无法读取模型设置。");
+      return [id, await options.json()];
+    })));
+    for (const { id, name } of catalog.models) modelPicker.append(new Option(name, id));
+    element("model-field").hidden = catalog.models.length < 2;
+    selectModel(modelOptions.has(selectedModel) ? selectedModel : defaultModel);
   } catch (error) {
     message(error.message, true);
   }
 }
+
+function selectModel(id) {
+  const data = modelOptions.get(id);
+  selectedModel = modelPicker.value = id;
+  writer.replaceChildren(new Option("不指定", ""));
+  element("text-vocabulary").hidden = !data.text_characters;
+  available = { writers: data.writers ?? [], sampling: data.sampling === true };
+  const scope = data.writer_scope ?? "";
+  if (scope !== writerScope) writerPreference = "";
+  writerScope = scope;
+  if (data.text_characters) {
+    const characters = Array.from(data.text_characters);
+    element("vocabulary-count").textContent = characters.length.toLocaleString("zh-CN");
+    element("vocabulary-characters").textContent = characters.join(" ");
+    element("text-vocabulary").hidden = false;
+  }
+  const groups = new Map();
+  for (const choice of available.writers) {
+    let parent = writer;
+    if (choice.group) {
+      if (!groups.has(choice.group)) {
+        const group = document.createElement("optgroup");
+        group.label = choice.group;
+        groups.set(choice.group, group);
+        writer.append(group);
+      }
+      parent = groups.get(choice.group);
+    }
+    parent.append(new Option(choice.label, choice.id));
+  }
+  element("writer-field").hidden = element("random-writer").hidden = !available.writers.length;
+  panel.showSampling(available.sampling);
+  writer.value = available.writers.some(({ id }) => id === writerPreference) ? writerPreference : "";
+  save();
+}
+
+modelPicker.addEventListener("change", () => {
+  selectModel(modelPicker.value);
+  message(sections.length ? "新内容将使用所选模型，已有内容可点“重写整页”更新。" : "");
+});
 
 function paperTint() {
   const color = settings.paper.color;
@@ -127,6 +154,7 @@ function changeSetting(group, key, value) {
 
 function resetSettings() {
   settings = settingsFrom();
+  if (modelOptions.has(defaultModel)) selectModel(defaultModel);
   writerPreference = writer.value = "";
   panel.sync(settings);
   redrawAppearance(true);
@@ -142,6 +170,7 @@ function syncControls() {
   const hasInk = Boolean(scene.bounds);
   const playing = frame !== null || Boolean(request?.live && request.autoplay && !reducedMotion.matches);
   workspace.dataset.writing = String(playing || Boolean(request));
+  modelPicker.disabled = element("reset-settings").disabled = Boolean(request);
   element("rewrite").disabled = Boolean(request) || !sections.length;
   element("replay").disabled = playButton.disabled = progress.disabled = !hasInk;
   exportButton.disabled = !hasInk || exporting || Boolean(request?.presented);
@@ -290,7 +319,7 @@ function checkedItem(item) {
 }
 
 async function generate(text, options, signal, onProgress) {
-  const response = await fetch("/api/generate", {
+  const response = await fetch(`/api/models/${options.model}/generate`, {
     method: "POST", headers: { "Content-Type": "application/json", Accept: streamType },
     body: JSON.stringify({ text, ...options }), signal,
   });
@@ -323,7 +352,8 @@ async function generate(text, options, signal, onProgress) {
             if (!live || !Number.isInteger(stroke) || stroke < 0 || stroke > live.strokes.length ||
                 !validPoints(points) || !points.length) throw new Error("推理服务返回了无效笔迹。");
             if (stroke === live.strokes.length) live.strokes.push([]);
-            live.strokes[stroke].push(...points);
+            if (event.replace) live.strokes[stroke] = points;
+            else live.strokes[stroke].push(...points);
             break;
           }
           case "item":
@@ -375,7 +405,8 @@ async function write(rewrite = false) {
   const controller = new AbortController();
   const pending = { controller, queued: false, autoplay: true, redraw: null, presented: false,
     draft: rewrite ? null : { scrollTop: paperInput.scrollTop } };
-  const options = {};
+  if (!modelOptions.has(selectedModel)) return message("模型设置尚未加载。", true);
+  const options = { model: selectedModel };
   if (writer.value) options.writer = writer.value;
   if (available.sampling) {
     const model = settings.model;

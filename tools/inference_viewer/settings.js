@@ -2,7 +2,7 @@ const numeric = (label, value, min, max, step = 1) => ({ label, value, min, max,
 const color = (label, value) => ({ label, value, type: "color" });
 
 const groups = {
-  model: ["模型", {
+  model: ["生成", {
     temperature: numeric("温度", 0, 0, 2, .05),
     topK: numeric("Top K", 5, 1, 64),
     seed: numeric("种子", 51, 0, 2147483647),
@@ -46,8 +46,7 @@ export function mountSettings(parent, change) {
     section.append(legend);
     const content = document.createElement("div");
     content.className = "settings-fields";
-    const before = parent.querySelector('[data-before="' + group + '"]');
-    if (before) content.append(before);
+    content.append(...parent.querySelectorAll('[data-before="' + group + '"]'));
 
     for (const [key, field] of Object.entries(fields)) {
       const row = document.createElement("div");

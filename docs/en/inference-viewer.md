@@ -2,32 +2,34 @@
 
 [简体中文](../inference-viewer.md)
 
-Extract the 2026-12-09 release ZIP into the repository root and start the viewer. The `archive_dir` option takes an absolute or relative model directory. Quote the entire `archive_dir=PATH` argument if the path contains spaces. [Install dependencies and download the model](README.md#quick-start)
+Extract the 2026-12-24 release ZIP into the repository root and start the viewer. The `archive_dir` option takes an absolute or relative model directory. Quote the entire `archive_dir=PATH` argument if the path contains spaces. [Install dependencies and load the models](README.md#quick-start)
 
 ```sh
-uv run --no-sync python tools/inference_viewer/serve.py --option archive_dir=model-2026-12-09
+uv run --no-sync python tools/inference_viewer/serve.py --option archive_dir=model-2026-12-24
 ```
 
-If you omit `archive_dir`, the service tries `out/2026-12-09/release/model-2026-12-09/` first, followed by `out/2026-12-09/inkzi-real-handwriting-from-scratch/run/`. [Model files](model-weights.md#model)
+The default lookup checks `out/2026-12-24/release/model-2026-12-24/` and then the two local training runs. You can also pass an individual run directory. Select a model in Settings. The selection applies to new text. Rewrite the page to apply it to existing text.
+
+`GET /api/models` returns model IDs and the default. Use `GET /api/models/{id}/options` and `POST /api/models/{id}/generate` with `flow` or `clear`. The original routes remain available. `POST /api/generate` accepts an optional `"model":"clear"`. Streaming Clear displays incoming points immediately. When the pen lifts, a points event with `"replace":true` replaces that stroke with the smoothed path. The final item includes the same smoothing as JSON and PNG.
 
 ## Use the viewer
 
 Type or paste text on the page. Press Enter to generate handwriting or Shift+Enter to add a line break to the draft. The viewer draws as soon as the first stroke points arrive. If the draft is empty, Enter moves the pen to the start of the next line and the arrow keys move the pen. Use the controls at the bottom to pause or replay. Drag the slider to move through the recording. [Open the viewer](http://127.0.0.1:8765/)
 
-In **模型** (Model), you can select a writer, choose one at random, adjust the temperature and Top K, or regenerate the page. The viewer defaults to the anonymous writer condition and a temperature of 0. Use a fixed seed to reproduce sampling with the same input, weights, and device.
+In **生成** (Generation), you can select a writer, choose one at random, adjust the temperature and Top K, or regenerate the page. The viewer defaults to the anonymous writer condition and a temperature of 0. Use a fixed seed to reproduce sampling with the same input, weights, and device.
 
 Use **纸张** (Paper) to choose a paper type and color. Use **墨水** (Ink) to choose an ink color and stroke width. The browser saves the model, paper, and ink settings and lets you restore their defaults. **导出 PNG** (Export PNG) saves the current paper and the complete handwriting, including when playback is paused.
 
-Expand the vocabulary under **设置** (Settings), then **模型** (Model) to see the supported characters. The viewer lists any unsupported characters in the input.
+Expand the vocabulary under **设置** (Settings), then **生成** (Generation) to see the supported characters. The viewer lists any unsupported characters in the input.
 
 ## Inference options
 
-The 2026-12-09 release defaults to `segment` mode. The service uses line breaks to divide the input, includes ordinary spaces in each prompt, and splits lines longer than 95 code points. If a segment reaches the stroke limit, the service retries with shorter segments when a unit boundary is available. It keeps English words together where possible.
+The 2026-12-24 release defaults to `segment` mode. The service uses line breaks to divide the input, includes ordinary spaces in each prompt, and splits lines longer than 95 code points. If a segment reaches the stroke limit, the service retries with shorter segments when a unit boundary is available. It keeps English words together where possible.
 
 In `units` mode, consecutive English letters form one writing unit. Chinese characters, digits, and punctuation each form a separate unit. The viewer uses spaces and line breaks for layout. Pass `--option mode=units` to select unit mode or `--option mode=segment` to select segment mode. Pass `--option device=cuda` to use a CUDA device.
 
 ```powershell
-uv run --no-sync python tools/inference_viewer/serve.py --port 8770 --option archive_dir=model-2026-12-09 --option mode=units
+uv run --no-sync python tools/inference_viewer/serve.py --port 8770 --option archive_dir=model-2026-12-24 --option mode=units
 ```
 
 ## Connect another model
@@ -38,7 +40,7 @@ Provide a factory function in a Python module. The factory accepts string argume
 uv run --no-sync python tools/inference_viewer/serve.py --adapter my_adapter:load --option weights=PATH
 ```
 
-The viewer sends `POST /api/generate` with the body `{"text":"..."}`. The server wraps the adapter's list in `{"items":[...]}`. The adapter can return the following writing items.
+The original API accepts `POST /api/generate` with the body `{"text":"..."}`. The server wraps the adapter's list in `{"items":[...]}`. The adapter can return the following writing items.
 
 ```json
 [
