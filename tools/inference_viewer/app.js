@@ -20,6 +20,7 @@ let modelOptions = new Map();
 const playButton = element("play");
 const exportButton = element("export-png");
 const progress = element("progress");
+const playbackRate = element("playback-rate");
 const settingsToggle = element("settings-toggle");
 const inspector = element("inspector");
 const status = element("paper-status");
@@ -274,8 +275,7 @@ function stop() {
 function tick(now) {
   if (frameTime !== null) {
     const delta = clamp(now - frameTime, 1, 100);
-    const catchUp = clamp((scene.duration - position) / 8000, 1, 2.4);
-    position = Math.min(scene.duration, position + delta * catchUp);
+    position = Math.min(scene.duration, position + delta * Number(playbackRate.value));
   }
   frameTime = now;
   if (position >= scene.duration) {
