@@ -2,7 +2,7 @@
 
 ## 2026-12-24 · 12 月 22 至 24 日阶段总结与本地发布
 
-本地版本 `2026-12-24` 保留两套模型。**Inkzi Flow（行书，原 Curve3）**作为网页和命令行默认模型，保留自然连写。**Inkzi Clear（清书，原 B3）**适合需要分笔清楚、中文短语容易辨认的场景。清书在显示和导出前逐笔应用 PenGPT 完整平滑。两套权重沿用各自唯一一次全量训练的最后一步。打包目录为 `out/2026-12-24/release/`。[操作方式](docs/inference-viewer.md) · [复跑配置](docs/training.md)
+本地版本 `2026-12-24` 保留两套模型。**Inkzi Flow（行书，原 Curve3）**作为网页和命令行默认模型，保留自然连写。**Inkzi Clear（清书，原 B3）**适合需要分笔清楚、中文短语容易辨认的场景。清书在显示和导出前逐笔应用 PenGPT 完整平滑。两套权重沿用各自唯一一次全量训练的最后一步。打包目录为 `out/2026-12-24/release/`。[操作方式](README.md#快速开始) · [复跑配置](train.yml)
 
 | 同题评估 | 12 月 9 日曲线 | 清书原回放 | 清书发布回放 | 行书 |
 |---|---:|---:|---:|---:|
@@ -935,7 +935,7 @@ InkFormer 第 5.3 节用真人相邻 2–4 字做短段。附录 B 披露了保�
 
 ### 正式入口与验收
 
-通用转换和归一化保留在 `src/inkzi/datasets/`。正式曲线拟合、原生编码、Compact IDS、训练和推理入口由包内代码提供。命令行和网页共用检查点加载器，新运行目录可独立保存曲线词表、IDS 和作者编号。历史对照和评估脚本按日期留在 `out/`，折线预览、折线编码和锚点缓存脚本已移入对应实验目录。调用顺序见 [README](README.md)，日期到入口见 [实验归档索引](docs/experiments.md)。目录分法参考了 [Diffusers 的包源码与训练示例](https://github.com/huggingface/diffusers) 和 [Whisper 的包级推理入口](https://github.com/openai/whisper#python-usage)。
+通用转换和归一化保留在 `src/inkzi/datasets/`。正式曲线拟合、原生编码、Compact IDS、训练和推理入口由包内代码提供。命令行和网页共用检查点加载器，新运行目录可独立保存曲线词表、IDS 和作者编号。历史对照和评估脚本按日期留在 `out/`，折线预览、折线编码和锚点缓存脚本已移入对应实验目录。调用顺序见 [README](README.md)。目录分法参考了 [Diffusers 的包源码与训练示例](https://github.com/huggingface/diffusers) 和 [Whisper 的包级推理入口](https://github.com/openai/whisper#python-usage)。
 
 用 256 个真实 CASIA 字和 190 个真实 DeepWriting 英文词跑通转换、归一化、曲线词表拟合、编码、缓存、训练和重新加载。新编译的编码器使用原曲线词表处理这 446 条轨迹时与旧编码器逐 token 一致。CPU 小模型更新 6 步、处理 25,993 个目标 token，重新加载后两个探针都解出了带结束符的有效笔迹。CUDA 用相同缓存完成了 5 层、96 维模型的一步 Muon 验收。模拟轮末写完恢复点、尚未写完完成标记的情况，恢复后权重指纹一致。此次小批运行验证了入口和文件兼容。
 

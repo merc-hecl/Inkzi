@@ -54,7 +54,7 @@ uv sync --locked
 uv run --no-sync python tools/inference_viewer/serve.py
 ```
 
-[Open the viewer](http://127.0.0.1:8765/). Choose a model under **设置 → 生成 → 模型** and press Enter on the page. Select **重写整页** to rewrite existing text. [Viewer and API](inference-viewer.md) · [Packaging](release.md)
+[Open the viewer](http://127.0.0.1:8765/). Choose a model under **设置 → 生成 → 模型** and press Enter on the page. Select **重写整页** to rewrite existing text. [Packaging](release.md)
 
 ### Reproduce the trajectories
 
@@ -128,9 +128,9 @@ Both models use the same [autoregressive Transformer architecture](../../src/ink
 
 ## Training data and evaluation
 
-Each model trained from scratch on 4,070,048 human sequences and 9,574 standard trajectories, with augmentation and mixed samples over 48,600 updates. Windows Ink matched 159/192 Chinese and 189/192 English phrase samples for Flow, and 181/192 and 191/192 for Clear. Full lines can contain omissions and repetitions. [Splits and results](training.md) · [Research journal in Chinese](../../progress.md)
+Each model trained from scratch on 4,070,048 human sequences and 9,574 standard trajectories, with augmentation and mixed samples over 48,600 updates. Windows Ink matched 159/192 Chinese and 189/192 English phrase samples for Flow, and 181/192 and 191/192 for Clear. Full lines can contain omissions and repetitions. [Research journal in Chinese](../../progress.md)
 
-[Build caches from raw data](training.md#building-caches-from-raw-data) · [Training configuration](../../train.yml) · [Four-step example](../small.yml) · [Run an experiment](training.md#workflow)
+[Data configuration](../../data.yml) · [Cache configuration](../../cache.yml) · [Training configuration](../../train.yml) · [Four-step example](../small.yml)
 
 ## References
 
