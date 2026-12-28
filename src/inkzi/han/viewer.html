@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>中文单字轨迹恢复 · A</title>
+  <style>
+    [hidden] {
+      display: none !important;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0 auto;
+      max-width: 1056px;
+      padding: 5vh 3vw;
+      background: #f6f8fa;
+      color: #152e40;
+      font:
+        15px/1.5 "Microsoft YaHei",
+        sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    header,
+    nav,
+    footer,
+    aside,
+    section,
+    div {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    header,
+    nav,
+    section {
+      justify-content: space-between;
+    }
+    h1 {
+      font-size: 24px;
+      margin: 0;
+    }
+    nav {
+      margin: 20px 0 12px;
+    }
+    strong {
+      font-size: 28px;
+      color: #096257;
+    }
+    span,
+    output {
+      color: #496379;
+    }
+    input,
+    select,
+    button {
+      font: inherit;
+      color: inherit;
+      background: white;
+      border: 1px solid #cad5dd;
+      border-radius: 6px;
+      padding: 6px 11px;
+    }
+    input[type="number"] {
+      width: 96px;
+    }
+    #q {
+      width: 76px;
+    }
+    button,
+    select,
+    input[type="range"] {
+      cursor: pointer;
+    }
+    button:hover {
+      background: #edf4f7;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    article,
+    footer {
+      padding: 19px;
+      border: 1px solid #dbe1e8;
+      background: white;
+      border-radius: 12px;
+    }
+    footer {
+      margin-top: 16px;
+    }
+    #play {
+      color: white;
+      background: #096257;
+      border-color: #096257;
+    }
+    #time {
+      flex: 1;
+      padding: 0;
+      min-width: 90px;
+      accent-color: #096257;
+    }
+    #pct {
+      width: 37px;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      max-width: 45vh;
+      aspect-ratio: 1;
+      margin: 10px auto 0;
+    }
+    small {
+      font-size: 14px;
+      color: #586679;
+    }
+    label {
+      white-space: nowrap;
+    }
+    i {
+      width: 84px;
+      height: 5px;
+      border-radius: 4px;
+      background: linear-gradient(90deg, #225ebb, #09977c, #eb7c23);
+    }
+    @media (max-width: 670px) {
+      body {
+        padding: 14px;
+      }
+      article,
+      footer {
+        padding: 10px;
+      }
+      main {
+        gap: 6px;
+      }
+      header,
+      aside,
+      div,
+      nav,
+      footer {
+        gap: 6px;
+      }
+      input,
+      select,
+      button {
+        padding: 5px;
+        font-size: 13px;
+      }
+      section span {
+        font-size: 12px;
+      }
+      h1 {
+        font-size: 20px;
+      }
+    }
+  </style>
+  <header>
+    <h1>中文单字轨迹恢复 · A</h1>
+    <aside>
+      <input id="q" aria-label="查字" placeholder="查字" maxlength="1" /><select id="sort" aria-label="排序">
+        <option>随机样本顺序</option>
+        <option>DTW 从高到低</option>
+        <option>F1 从低到高</option>
+        <option>字形接近、时序误差大</option>
+        <option>未自然结束</option>
+        <option>连续重复 ≥ 8 点</option></select
+      ><span id="num"></span>
+    </aside>
+  </header>
+  <nav>
+    <div><strong id="label"></strong><span id="desc"></span></div>
+    <div>
+      <button id="prev">上一条</button><input type="number" min="1" id="id" aria-label="样本编号" /><button
+        id="next"
+      >
+        下一条
+      </button>
+    </div>
+  </nav>
+  <main>
+    <article>
+      <section>
+        <b>真人原迹</b>
+        <div><small>起</small><i></i><small>止</small></div>
+      </section>
+      <canvas width="768" height="768" id="a"></canvas>
+    </article>
+    <article>
+      <section><b>恢复轨迹</b><span id="stats"></span></section>
+      <canvas width="768" height="768" id="b"></canvas>
+    </article>
+  </main>
+  <footer>
+    <button id="play">回放</button
+    ><input type="range" min="0" max="1000" value="1000" id="time" aria-label="书写进度" /><output id="pct"
+      >100%</output
+    ><select id="mode" aria-label="回放方式">
+      <option>按弧长</option>
+      <option>按采样点</option></select
+    ><select id="speed" aria-label="速度">
+      <option value="8000">0.5×</option>
+      <option value="4000" selected>1×</option>
+      <option value="2000">2×</option></select
+    ><label><input type="checkbox" id="over" /> 叠加原迹</label>
+  </footer>
+  <script>
+    const maxPoints = __MAX_POINTS__,
+      encodedLimit = maxPoints * 4,
+      data = __DATA__,
+      $ = (id) => document.getElementById(id),
+      all = data.map((r, i) => i);
+    let state = 0,
+      seq = all,
+      timer,
+      a,
+      b;
+    function path(s) {
+      const raw = atob(s),
+        pts = [];
+      let d = 0;
+      for (let j = 0; j < raw.length; j += 3) {
+        const x = raw.charCodeAt(j),
+          y = raw.charCodeAt(j + 1),
+          start = raw.charCodeAt(j + 2);
+        if (!start) d += Math.hypot(x - pts.at(-1).x, y - pts.at(-1).y);
+        pts.push({ x, y, start, d });
+      }
+      pts.forEach(
+        (p, i) => (p.t = $("mode").selectedIndex ? i / Math.max(pts.length - 1, 1) : p.d / Math.max(d, 1)),
+      );
+      return pts;
+    }
+    function ink(ctx, pts, f, ghost) {
+      const g = [
+        [34, 94, 187],
+        [9, 151, 124],
+        [235, 124, 35],
+      ];
+      ctx.lineCap = "round";
+      ctx.lineWidth = ghost ? 9 : 4.5;
+      let prev;
+      for (const p of pts) {
+        const u = Math.min(p.t, f) * 2,
+          j = u > 1 ? 1 : 0;
+        ctx.strokeStyle = ghost
+          ? "#dce2e8"
+          : "rgb(" + g[j].map((x, i) => Math.round(x + (u - j) * (g[j + 1][i] - x))).join(",") + ")";
+        if (p.start && p.t > f) break;
+        if (p.start) prev = p;
+        const t = p.t > f ? (f - prev.t) / (p.t - prev.t) : 1;
+        const x = prev.x + t * (p.x - prev.x),
+          y = prev.y + t * (p.y - prev.y);
+        ctx.beginPath();
+        ctx.moveTo(prev.x, prev.y);
+        ctx.lineTo(x + 0.001, y);
+        ctx.stroke();
+        prev = { x, y, t: p.t };
+        if (p.t > f) break;
+      }
+      if (f < 1 && prev) {
+        ctx.beginPath();
+        ctx.arc(prev.x, prev.y, 5, 0, 7);
+        ctx.fillStyle = "#152e40";
+        ctx.fill();
+        ctx.strokeStyle = "white";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    }
+    function paint() {
+      const f = +$("time").value / 1000;
+      $("pct").value = Math.round(f * 100) + "%";
+      for (const [k, pts] of [
+        ["a", a],
+        ["b", b],
+      ]) {
+        const c = $(k).getContext("2d");
+        c.setTransform(3, 0, 0, 3, 0, 0);
+        c.clearRect(0, 0, 256, 256);
+        if (k === "b" && $("over").checked) ink(c, a, 1, true);
+        ink(c, pts, f, false);
+      }
+    }
+    function stop() {
+      cancelAnimationFrame(timer);
+      timer = null;
+      $("play").textContent = "回放";
+    }
+    function show(i) {
+      stop();
+      if (i === undefined) return;
+      const [label, writer, dtw, f1, x, y, run] = data[i];
+      a = path(x);
+      b = path(y);
+      state = i;
+      $("label").textContent = label;
+      $("id").value = i + 1;
+      $("desc").textContent = "作者 " + writer + "　#" + (i + 1);
+      $("stats").textContent =
+        "F1 " +
+        (f1 * 100).toFixed(1) +
+        "%　DTW " +
+        dtw.toFixed(2) +
+        (run >= 8 ? "　连续重复 " + run + " 点" : "") +
+        (b.length > maxPoints ? "　截断" : "");
+      $("time").value = 1000;
+      paint();
+    }
+    function filter() {
+      const q = $("q").value.trim(),
+        s = $("sort").selectedIndex;
+      seq = all.filter((i) => {
+        let [z, , d, f, , p] = data[i];
+        return (
+          (!q || z === q) &&
+          (s !== 3 || (f >= 0.95 && d > 10)) &&
+          (s !== 4 || p.length > encodedLimit) &&
+          (s !== 5 || data[i][6] >= 8)
+        );
+      });
+      if (s === 1 || s === 3) seq.sort((a, b) => data[b][2] - data[a][2]);
+      if (s === 2) seq.sort((a, b) => data[a][3] - data[b][3]);
+      $("num").textContent = seq.length + " 条";
+      $("next").disabled = $("prev").disabled = !seq.length;
+      if (!seq.length) stop();
+      document.querySelector("main").hidden = !seq.length;
+      document.querySelector("footer").hidden = !seq.length;
+      show(seq[0]);
+    }
+    $("sort").onchange = filter;
+    $("q").oninput = filter;
+    $("next").onclick = () => show(seq[(seq.indexOf(state) + 1) % seq.length]);
+    $("prev").onclick = () => show(seq[(seq.indexOf(state) + seq.length - 1) % seq.length]);
+    $("id").max = data.length;
+    $("id").onchange = () => {
+      const i = +$("id").value - 1;
+      $("q").value = "";
+      $("sort").selectedIndex = 0;
+      filter();
+      if (data[i]) show(i);
+    };
+    $("mode").onchange = () => show(state);
+    $("over").onchange = paint;
+    $("time").oninput = () => {
+      stop();
+      paint();
+    };
+    $("play").onclick = () => {
+      if (timer) return stop();
+      if (+$("time").value === 1000) $("time").value = 0;
+      let last = performance.now(),
+        v = +$("time").value;
+      function frame(t) {
+        v += (1000 * (t - last)) / +$("speed").value;
+        last = t;
+        $("time").value = v;
+        paint();
+        if (v >= 1000) stop();
+        else timer = requestAnimationFrame(frame);
+      }
+      $("play").textContent = "暂停";
+      timer = requestAnimationFrame(frame);
+    };
+    filter();
+  </script>
+</html>
